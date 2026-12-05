@@ -27,7 +27,9 @@ import {
 import { GlassCard } from '../components/GlassCard';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { DataSourceBadge, GlassTooltip } from '../components/ChartsShared';
+import { DeltaBadge, InsightStrip } from '../components/InsightStrip';
 import { SortTh, useSortableData } from '../components/TableControls';
+import { showToast } from '../components/Toast';
 import { MedicinesTabs } from './MedicinesShell';
 import { AGE_GROUPS, GENDERS, VOIVODESHIPS } from '../data/mockDatasets';
 import { fetchPharmacyDashboard } from '../services/nfzApi';
@@ -184,21 +186,26 @@ export const PharmacyPage: React.FC<PharmacyPageProps> = ({ onNavigate, initialQ
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              data &&
+            onClick={() => {
+              if (!data) return;
               exportToCsv(
                 'statystyki-refundacja-apteczna',
                 ['Produkt leczniczy', 'Substancja czynna', 'EAN/GTIN', 'Dawka', 'Opakowanie', 'Liczba opakowań', 'Kwota refundacji [zł]', 'Dotacja [zł]', 'Dopłata pacjenta [zł]', 'Wartość leku [zł]'],
                 provSort.sorted.map((p) => [p.medicineProduct, p.internationalName, p.code, p.dose, p.pack, p.quantity, p.refund, p.donation, p.patientContribution, p.value]),
-              )
-            }
+              );
+              showToast('Wyeksportowano refundację apteczną do CSV');
+            }}
             className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> CSV
           </button>
           <button
             type="button"
-            onClick={() => data && exportToJson('statystyki-refundacja-apteczna', data)}
+            onClick={() => {
+              if (!data) return;
+              exportToJson('statystyki-refundacja-apteczna', data);
+              showToast('Wyeksportowano dane do JSON');
+            }}
             className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
             <Download className="h-3.5 w-3.5 text-blue-400" /> JSON
@@ -388,22 +395,52 @@ export const PharmacyPage: React.FC<PharmacyPageProps> = ({ onNavigate, initialQ
 
       {!loading && data && (
         <div className="space-y-6">
-          {/* Unified 4-Number Summary Strip */}
-          <GlassCard className="grid grid-cols-2 divide-y divide-white/10 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
-            {[
-              { label: 'Kwota refundacji', val: data.sums.refund, fmt: formatCompactCurrency },
-              { label: 'Dotacje w refundacji', val: data.sums.donation, fmt: formatCompactCurrency },
-              { label: 'Dopłata pacjentów', val: data.sums.patientContribution, fmt: formatCompactCurrency },
-              { label: 'Liczba opakowań', val: data.sums.quantity, fmt: formatCompactNumber },
-            ].map((k) => (
-              <div key={k.label} className="p-5">
-                <div className="text-xs text-[var(--text-muted)]">{k.label}</div>
-                <div className="mt-1.5 font-display text-2xl font-semibold">
-                  <AnimatedCounter value={k.val} formatter={k.fmt} />
-                </div>
-              </div>
-            ))}
-          </GlassCard>
+          {/* Unified 4-Number Summary Strip with YoY Delta */}
+          {(() => {
+            const yrLast = data.yearly[data.yearly.length - 1];
+            const yrPrev = data.yearly[data.yearly.length - 2];
+            const yoyRefund = yrLast && yrPrev && yrPrev.refund > 0 ? ((yrLast.refund - yrPrev.refund) / yrPrev.refund) * 100 : 0;
+            const copayShare = data.sums.value > 0 ? (data.sums.patientContribution / data.sums.value) * 100 : 0;
+            const donationShare = data.sums.refund > 0 ? (data.sums.donation / data.sums.refund) * 100 : 0;
+            const leader = data.topByValue[0] || data.provisions[0];
+            return (
+              <>
+                <GlassCard className="grid grid-cols-2 divide-y divide-white/10 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+                  <div className="p-5">
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      <span>Kwota refundacji</span>
+                      <DeltaBadge percent={yoyRefund} />
+                    </div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.sums.refund} formatter={formatCompactCurrency} />
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="text-xs text-[var(--text-muted)]">Dotacje w refundacji</div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.sums.donation} formatter={formatCompactCurrency} />
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="text-xs text-[var(--text-muted)]">Dopłata pacjentów</div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.sums.patientContribution} formatter={formatCompactCurrency} />
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="text-xs text-[var(--text-muted)]">Liczba opakowań</div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.sums.quantity} formatter={formatCompactNumber} />
+                    </div>
+                  </div>
+                </GlassCard>
+
+                <InsightStrip
+                  text={`W wybranym okresie pacjenci dopłacają średnio ${copayShare.toFixed(1).replace('.', ',')}% wartości leków, a dotacje (m.in. 75+) stanowią ${donationShare.toFixed(1).replace('.', ',')}% kwoty refundacji.${leader ? ` Największy udział wartościowy ma ${leader.medicineProduct} (${formatCompactCurrency(leader.refund)}).` : ''}`}
+                />
+              </>
+            );
+          })()}
 
           {/* Focused Section Switcher (1 Clear Analytical View at a Time) */}
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -468,28 +505,36 @@ export const PharmacyPage: React.FC<PharmacyPageProps> = ({ onNavigate, initialQ
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {provSort.sorted.map((p, idx) => (
-                      <tr key={`${p.code}-${idx}`} className="transition hover:bg-[var(--table-row-hover)]">
-                        <td className="py-3 pr-3">
-                          <button
-                            type="button"
-                            onClick={() => drillDownProduct(p.medicineProduct)}
-                            className="text-left font-medium text-blue-400 hover:underline"
-                          >
-                            {p.medicineProduct}
-                          </button>
-                          <div className="text-[11px] text-[var(--text-muted)]">
-                            {p.internationalName} · {p.dose} · {p.pack}
-                          </div>
-                        </td>
-                        <td className="py-3 px-2 font-mono text-[11px] text-[var(--text-muted)]">{p.code}</td>
-                        <td className="py-3 px-2 text-right font-mono">{formatNumber(Math.round(p.quantity))}</td>
-                        <td className="py-3 px-2 text-right font-mono font-semibold">{formatCurrency(p.refund)}</td>
-                        <td className="py-3 px-2 text-right font-mono text-[var(--text-secondary)]">{formatCurrency(p.donation)}</td>
-                        <td className="py-3 px-2 text-right font-mono text-[var(--text-secondary)]">{formatCurrency(p.patientContribution)}</td>
-                        <td className="py-3 pl-2 text-right font-mono">{formatCurrency(p.value)}</td>
-                      </tr>
-                    ))}
+                    {(() => {
+                      const maxRef = Math.max(1, ...provSort.sorted.map((x) => x.refund));
+                      return provSort.sorted.map((p, idx) => (
+                        <tr key={`${p.code}-${idx}`} className="transition hover:bg-[var(--table-row-hover)]">
+                          <td className="py-3 pr-3">
+                            <button
+                              type="button"
+                              onClick={() => drillDownProduct(p.medicineProduct)}
+                              className="text-left font-medium text-blue-400 hover:underline"
+                            >
+                              {p.medicineProduct}
+                            </button>
+                            <div className="text-[11px] text-[var(--text-muted)]">
+                              {p.internationalName} · {p.dose} · {p.pack}
+                            </div>
+                          </td>
+                          <td className="py-3 px-2 font-mono text-[11px] text-[var(--text-muted)]">{p.code}</td>
+                          <td className="py-3 px-2 text-right font-mono">{formatNumber(Math.round(p.quantity))}</td>
+                          <td className="py-3 px-2 text-right font-mono font-semibold">
+                            <div>{formatCurrency(p.refund)}</div>
+                            <div className="ml-auto mt-1 h-1 w-20 overflow-hidden rounded-full bg-white/10">
+                              <div className="h-full rounded-full bg-blue-500/80" style={{ width: `${Math.max(4, (p.refund / maxRef) * 100)}%` }} />
+                            </div>
+                          </td>
+                          <td className="py-3 px-2 text-right font-mono text-[var(--text-secondary)]">{formatCurrency(p.donation)}</td>
+                          <td className="py-3 px-2 text-right font-mono text-[var(--text-secondary)]">{formatCurrency(p.patientContribution)}</td>
+                          <td className="py-3 pl-2 text-right font-mono">{formatCurrency(p.value)}</td>
+                        </tr>
+                      ));
+                    })()}
                   </tbody>
                   <tfoot>
                     <tr className="border-t border-white/15 bg-white/[0.03] font-mono text-xs font-semibold">

@@ -8,6 +8,7 @@ import {
   Download,
   FileSpreadsheet,
   Filter,
+  GitCompare,
   Hospital,
   MapPin,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
   ComposedChart,
   Legend,
   Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -32,7 +34,10 @@ import {
 import { GlassCard } from '../components/GlassCard';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { DataSourceBadge, GlassTooltip } from '../components/ChartsShared';
+import { DeltaBadge, InsightStrip } from '../components/InsightStrip';
+import { PolandMap } from '../components/PolandMap';
 import { getAgeGroupOrder, SortTh, useSortableData } from '../components/TableControls';
+import { showToast } from '../components/Toast';
 import {
   BENEFIT_CATALOGS,
   CURATED_BENEFITS,
@@ -48,6 +53,7 @@ interface BenefitsPageProps {
   catalog: BenefitCatalogId;
   onChangeCatalog: (c: BenefitCatalogId) => void;
   initialBenefit?: BenefitListItem | null;
+  onBenefitSelected?: (b: BenefitListItem) => void;
 }
 
 type DetailTab = 'basic' | 'billing' | 'medical' | 'cross';
@@ -174,14 +180,23 @@ const SortableIcdTable: React.FC<{ rows: JgpIcdRow[]; codeHeader: string }> = ({
   );
 };
 
-export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCatalog, initialBenefit }) => {
+export const BenefitsPage: React.FC<BenefitsPageProps> = ({
+  catalog,
+  onChangeCatalog,
+  initialBenefit,
+  onBenefitSelected,
+}) => {
   const [sections, setSections] = useState<string[]>(JGP_SECTIONS);
   const [selectedSection, setSelectedSection] = useState<string>('');
   const [searchInput, setSearchInput] = useState<string>('');
   const [suggestions, setSuggestions] = useState<BenefitListItem[]>([]);
-  const [selectedBenefit, setSelectedBenefit] = useState<BenefitListItem>(
+  const [selectedBenefit, setSelectedBenefitState] = useState<BenefitListItem>(
     initialBenefit || CURATED_BENEFITS.find((b) => b.catalog === catalog) || CURATED_BENEFITS[0],
   );
+  const setSelectedBenefit = (b: BenefitListItem) => {
+    setSelectedBenefitState(b);
+    onBenefitSelected?.(b);
+  };
   const [selectedYear, setSelectedYear] = useState<number>(2024);
   const [detail, setDetail] = useState<JgpBenefitDetail | null>(null);
   const [metaSource, setMetaSource] = useState<{ source: 'live' | 'fallback'; latencyMs: number; apiUrl: string }>({
@@ -197,7 +212,12 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
 
   const [dictModal, setDictModal] = useState<'section' | 'benefit' | null>(null);
   const [dictFilter, setDictFilter] = useState('');
-  const [breakdownModal, setBreakdownModal] = useState<'branch' | 'hospital' | null>(null);
+  const [breakdownModal, setBreakdownModal] = useState<'branch' | 'hospital' | 'compare' | null>(null);
+  const [branchVisual, setBranchVisual] = useState<'map' | 'chart'>('map');
+  const [selectedBranchCode, setSelectedBranchCode] = useState<string | null>(null);
+  const [compareTarget, setCompareTarget] = useState<BenefitListItem | null>(null);
+  const [compareDetail, setCompareDetail] = useState<JgpBenefitDetail | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
   const [icdFilter, setIcdFilter] = useState('');
 
   // Cross-Sectional Controls
@@ -276,6 +296,51 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
     return () => clearTimeout(t);
   }, [dictFilter, dictModal, catalog, selectedSection]);
 
+  useEffect(() => {
+    if (breakdownModal !== 'compare') return;
+    const candidates = CURATED_BENEFITS.filter((b) => b.catalog === catalog && b.code !== selectedBenefit.code);
+    const target = compareTarget && compareTarget.code !== selectedBenefit.code ? compareTarget : candidates[0] || CURATED_BENEFITS[1];
+    if (!target) return;
+    if (compareTarget?.code !== target.code) setCompareTarget(target);
+    let active = true;
+    setCompareLoading(true);
+    fetchBenefitDetail(target, selectedYear).then((res) => {
+      if (!active) return;
+      setCompareDetail(res.data);
+      setCompareLoading(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [breakdownModal, compareTarget, catalog, selectedBenefit.code, selectedYear]);
+
+  const yoyDeltas = useMemo(() => {
+    if (!detail) return { patients: 0, hosp: 0, value: 0 };
+    const sorted = [...detail.crossSectional].sort((a, b) => a.year - b.year);
+    const currIdx = sorted.findIndex((x) => x.year === detail.selectedYear);
+    if (currIdx <= 0) return { patients: 0, hosp: 0, value: 0 };
+    const curr = sorted[currIdx];
+    const prev = sorted[currIdx - 1];
+    const pct = (a: number, b: number) => (b > 0 ? ((a - b) / b) * 100 : 0);
+    return {
+      patients: pct(curr.numberOfPatients, prev.numberOfPatients),
+      hosp: pct(curr.numberOfHospitalizations, prev.numberOfHospitalizations),
+      value: pct(curr.avgGroupValue, prev.avgGroupValue),
+    };
+  }, [detail]);
+
+  const plainInsight = useMemo(() => {
+    if (!detail) return '';
+    const topAdm = [...detail.byAdmissionNfz].sort((a, b) => b.hospitalizations - a.hospitalizations)[0];
+    const topAge = [...detail.byAge].sort((a, b) => b.hospitalizations - a.hospitalizations)[0];
+    const topProc = detail.icd9Directional[0];
+    const parts: string[] = [];
+    if (topAdm) parts.push(`dominują przyjęcia w trybie „${topAdm.label}” (${formatPercent(topAdm.percentage, 1)})`);
+    if (topAge) parts.push(`najliczniejsza grupa wiekowa to ${topAge.label} lat (${formatPercent(topAge.percentage, 1)})`);
+    if (topProc) parts.push(`a najczęściej wykonywaną procedurą jest ${topProc.name} (${topProc.code} — ${formatPercent(topProc.percentage, 1)})`);
+    return `W roku ${detail.selectedYear} ${parts.join(', ')}.`;
+  }, [detail]);
+
   const catalogMeta = BENEFIT_CATALOGS.find((c) => c.id === catalog) || BENEFIT_CATALOGS[0];
 
   // Chronologically ordered cross-sectional chart series
@@ -353,6 +418,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
         ...detail.byDischarge.map((r) => [`Tryb wypisu: ${r.label}`, r.hospitalizations, r.percentage, r.medianStayDays]),
       ],
     );
+    showToast('Wyeksportowano dane świadczenia do CSV');
   };
 
   return (
@@ -377,7 +443,11 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
           </button>
           <button
             type="button"
-            onClick={() => detail && exportToJson(`statystyki-swiadczenie-${detail.code}-${detail.selectedYear}`, detail)}
+            onClick={() => {
+              if (!detail) return;
+              exportToJson(`statystyki-swiadczenie-${detail.code}-${detail.selectedYear}`, detail);
+              showToast('Wyeksportowano pełny raport JSON');
+            }}
             className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
             <Download className="h-3.5 w-3.5 text-blue-400" /> JSON
@@ -544,28 +614,41 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                 onClick={() => setBreakdownModal('branch')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
               >
-                <MapPin className="h-3.5 w-3.5 text-blue-400" /> 16 oddziałów
+                <MapPin className="h-3.5 w-3.5 text-blue-400" /> Mapa Polski (16 OW)
               </button>
               <button
                 type="button"
                 onClick={() => setBreakdownModal('hospital')}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
               >
-                <Hospital className="h-3.5 w-3.5 text-blue-400" /> Typy szpitali
+                <Hospital className="h-3.5 w-3.5 text-blue-400" /> Szpitale
+              </button>
+              <button
+                type="button"
+                onClick={() => setBreakdownModal('compare')}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-blue-400/25 bg-blue-500/10 px-3 py-2 text-xs font-medium text-blue-300 transition hover:bg-blue-500/20"
+              >
+                <GitCompare className="h-3.5 w-3.5" /> Porównaj
               </button>
             </div>
           </div>
 
-          {/* 4 Main Key Numbers + Subtle Secondary Strip */}
+          {/* 4 Main Key Numbers with YoY Deltas */}
           <div className="mt-6 grid grid-cols-2 gap-4 border-y border-white/10 py-5 sm:grid-cols-4">
             <div>
-              <div className="text-xs text-[var(--text-muted)]">Pacjenci</div>
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span>Pacjenci</span>
+                <DeltaBadge percent={yoyDeltas.patients} />
+              </div>
               <div className="mt-1 font-display text-2xl font-semibold">
                 <AnimatedCounter value={detail.general.numberOfPatients} formatter={(n) => formatNumber(Math.round(n))} />
               </div>
             </div>
             <div>
-              <div className="text-xs text-[var(--text-muted)]">Hospitalizacje</div>
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span>Hospitalizacje</span>
+                <DeltaBadge percent={yoyDeltas.hosp} />
+              </div>
               <div className="mt-1 font-display text-2xl font-semibold">
                 <AnimatedCounter value={detail.general.numberOfHospitalizations} formatter={(n) => formatNumber(Math.round(n))} />
               </div>
@@ -577,7 +660,10 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               </div>
             </div>
             <div>
-              <div className="text-xs text-[var(--text-muted)]">Średnia wartość grupy</div>
+              <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span>Śr. wartość grupy</span>
+                <DeltaBadge percent={yoyDeltas.value} />
+              </div>
               <div className="mt-1 font-display text-2xl font-semibold">
                 {formatCurrency(detail.general.avgGroupValue, 0)}
               </div>
@@ -638,6 +724,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
       ================================================================ */}
       {!loading && detail && activeTab === 'basic' && (
         <div className="space-y-5">
+          {plainInsight && <InsightStrip text={plainInsight} />}
           {/* Focused Sub-View Switcher */}
           <div className="flex flex-wrap items-center gap-1.5">
             {(
@@ -1104,7 +1191,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
         document.body,
       )}
 
-      {/* Breakdown Slide-Over Drawer (16 OW / Hospital Types) */}
+      {/* Breakdown & Comparator Slide-Over Drawer */}
       {createPortal(
         <AnimatePresence>
           {breakdownModal && detail && (
@@ -1116,6 +1203,8 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               className="fixed inset-0 z-[120] flex justify-end bg-slate-950/70 backdrop-blur-sm"
             >
               <motion.div
+                role="dialog"
+                aria-modal="true"
                 initial={{ x: '100%' }}
                 animate={{ x: 0 }}
                 exit={{ x: '100%' }}
@@ -1125,10 +1214,20 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               >
                 <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
                   <div className="flex items-center gap-2.5">
-                    {breakdownModal === 'branch' ? <MapPin className="h-4 w-4 text-blue-400" /> : <Building2 className="h-4 w-4 text-blue-400" />}
+                    {breakdownModal === 'branch' ? (
+                      <MapPin className="h-4 w-4 text-blue-400" />
+                    ) : breakdownModal === 'hospital' ? (
+                      <Building2 className="h-4 w-4 text-blue-400" />
+                    ) : (
+                      <GitCompare className="h-4 w-4 text-blue-400" />
+                    )}
                     <div>
                       <h3 className="font-display text-base font-semibold">
-                        {breakdownModal === 'branch' ? 'Podział wg oddziałów wojewódzkich (16)' : 'Podział wg rodzajów szpitali'}
+                        {breakdownModal === 'branch'
+                          ? 'Mapa Polski i podział wg 16 oddziałów'
+                          : breakdownModal === 'hospital'
+                            ? 'Podział wg rodzajów szpitali'
+                            : 'Porównanie dwóch świadczeń'}
                       </h3>
                       <p className="text-xs text-[var(--text-muted)]">
                         {detail.name} · Rok {detail.selectedYear}
@@ -1140,18 +1239,46 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                   </button>
                 </div>
 
-                {breakdownModal === 'branch' ? (
+                {breakdownModal === 'branch' && (
                   <div className="space-y-6">
-                    <div className="h-56 w-full">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={[...detail.byBranch].sort((a, b) => b.hospitalizations - a.hospitalizations).slice(0, 10)} layout="vertical" margin={{ left: 10 }}>
-                          <XAxis type="number" tick={{ fill: '#8b99b0', fontSize: 10 }} />
-                          <YAxis type="category" dataKey="branchCode" tick={{ fill: '#60a5fa', fontSize: 11 }} width={30} />
-                          <Tooltip content={<GlassTooltip />} />
-                          <Bar dataKey="hospitalizations" name="Hospitalizacje" fill="#3b82f6" radius={[0, 5, 5, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-[var(--text-muted)]">Najedź lub kliknij województwo</span>
+                      <div className="flex rounded-lg bg-white/5 p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setBranchVisual('map')}
+                          className={`rounded-md px-2.5 py-1 font-medium ${branchVisual === 'map' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
+                        >
+                          Mapa Polski
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBranchVisual('chart')}
+                          className={`rounded-md px-2.5 py-1 font-medium ${branchVisual === 'chart' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
+                        >
+                          Wykres TOP 10
+                        </button>
+                      </div>
                     </div>
+
+                    {branchVisual === 'map' ? (
+                      <PolandMap
+                        branches={detail.byBranch}
+                        selectedCode={selectedBranchCode}
+                        onSelectBranch={(b) => setSelectedBranchCode(b ? b.branchCode : null)}
+                      />
+                    ) : (
+                      <div className="h-56 w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={[...detail.byBranch].sort((a, b) => b.hospitalizations - a.hospitalizations).slice(0, 10)} layout="vertical" margin={{ left: 10 }}>
+                            <XAxis type="number" tick={{ fill: '#8b99b0', fontSize: 10 }} />
+                            <YAxis type="category" dataKey="branchCode" tick={{ fill: '#60a5fa', fontSize: 11 }} width={30} />
+                            <Tooltip content={<GlassTooltip />} />
+                            <Bar dataKey="hospitalizations" name="Hospitalizacje" fill="#3b82f6" radius={[0, 5, 5, 0]} />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
 
                     <table className="w-full text-left text-xs">
                       <thead>
@@ -1164,7 +1291,13 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                       </thead>
                       <tbody className="divide-y divide-white/5">
                         {branchSort.sorted.map((b) => (
-                          <tr key={b.branchCode} className="hover:bg-[var(--table-row-hover)]">
+                          <tr
+                            key={b.branchCode}
+                            onClick={() => setSelectedBranchCode(selectedBranchCode === b.branchCode ? null : b.branchCode)}
+                            className={`cursor-pointer transition ${
+                              selectedBranchCode === b.branchCode ? 'bg-blue-500/15' : 'hover:bg-[var(--table-row-hover)]'
+                            }`}
+                          >
                             <td className="py-2 font-medium">{b.branchName}</td>
                             <td className="py-2 text-right font-mono">{formatNumber(b.hospitalizations)}</td>
                             <td className="py-2 text-right font-mono text-[var(--text-secondary)]">{formatPercent(b.percentage)}</td>
@@ -1174,7 +1307,9 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                       </tbody>
                     </table>
                   </div>
-                ) : (
+                )}
+
+                {breakdownModal === 'hospital' && (
                   <div className="space-y-3.5">
                     {[...detail.byHospitalType]
                       .sort((a, b) => b.hospitalizations - a.hospitalizations)
@@ -1194,6 +1329,103 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                           </div>
                         </div>
                       ))}
+                  </div>
+                )}
+
+                {breakdownModal === 'compare' && (
+                  <div className="space-y-6">
+                    <div>
+                      <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+                        Wybierz drugie świadczenie do porównania:
+                      </label>
+                      <select
+                        value={compareTarget?.code || ''}
+                        onChange={(e) => {
+                          const found = CURATED_BENEFITS.find((b) => b.code === e.target.value);
+                          if (found) setCompareTarget(found);
+                        }}
+                        className="glass-input w-full rounded-xl px-3 py-2 text-xs"
+                      >
+                        {CURATED_BENEFITS.filter((b) => b.code !== detail.code).map((b) => (
+                          <option key={b.code} value={b.code}>
+                            [{b.catalog.toUpperCase()}] {b.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {compareLoading || !compareDetail ? (
+                      <div className="py-12 text-center text-xs text-[var(--text-muted)]">Wczytywanie porównania...</div>
+                    ) : (
+                      <>
+                        <div className="overflow-x-auto rounded-2xl border border-white/10">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-white/10 bg-white/[0.03] text-[var(--text-muted)]">
+                                <th className="p-3">Wskaźnik ({detail.selectedYear})</th>
+                                <th className="p-3 text-right text-blue-400">A: {detail.name.slice(0, 22)}</th>
+                                <th className="p-3 text-right text-amber-400">B: {compareDetail.name.slice(0, 22)}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/5 font-mono">
+                              <tr>
+                                <td className="p-3 font-sans text-[var(--text-secondary)]">Liczba pacjentów</td>
+                                <td className="p-3 text-right font-semibold">{formatNumber(detail.general.numberOfPatients)}</td>
+                                <td className="p-3 text-right font-semibold">{formatNumber(compareDetail.general.numberOfPatients)}</td>
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-sans text-[var(--text-secondary)]">Liczba hospitalizacji</td>
+                                <td className="p-3 text-right">{formatNumber(detail.general.numberOfHospitalizations)}</td>
+                                <td className="p-3 text-right">{formatNumber(compareDetail.general.numberOfHospitalizations)}</td>
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-sans text-[var(--text-secondary)]">Mediana czasu pobytu</td>
+                                <td className="p-3 text-right">{detail.general.medianStayDays} dni</td>
+                                <td className="p-3 text-right">{compareDetail.general.medianStayDays} dni</td>
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-sans text-[var(--text-secondary)]">Średnia wartość grupy</td>
+                                <td className="p-3 text-right">{formatCurrency(detail.general.avgGroupValue, 0)}</td>
+                                <td className="p-3 text-right">{formatCurrency(compareDetail.general.avgGroupValue, 0)}</td>
+                              </tr>
+                              <tr>
+                                <td className="p-3 font-sans text-[var(--text-secondary)]">Wsp. rehospitalizacji</td>
+                                <td className="p-3 text-right">{detail.general.rehospitalizationRatio.toFixed(2).replace('.', ',')}</td>
+                                <td className="p-3 text-right">{compareDetail.general.rehospitalizationRatio.toFixed(2).replace('.', ',')}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="glass-panel rounded-2xl p-4">
+                          <h4 className="mb-3 text-xs font-semibold text-[var(--text-secondary)]">
+                            Porównanie liczby hospitalizacji w czasie
+                          </h4>
+                          <div className="h-56 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <LineChart
+                                data={detail.crossSectional.map((pt) => {
+                                  const matchB = compareDetail.crossSectional.find((x) => x.year === pt.year);
+                                  return {
+                                    year: String(pt.year),
+                                    A: pt.numberOfHospitalizations,
+                                    B: matchB?.numberOfHospitalizations ?? null,
+                                  };
+                                })}
+                              >
+                                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                                <XAxis dataKey="year" tick={{ fill: '#8b99b0', fontSize: 10 }} />
+                                <YAxis tick={{ fill: '#8b99b0', fontSize: 10 }} />
+                                <Tooltip content={<GlassTooltip />} />
+                                <Legend wrapperStyle={{ fontSize: 11 }} />
+                                <Line type="monotone" dataKey="A" name={detail.name.slice(0, 26)} stroke="#3b82f6" strokeWidth={2.5} dot={{ r: 3 }} />
+                                <Line type="monotone" dataKey="B" name={compareDetail.name.slice(0, 26)} stroke="#f59e0b" strokeWidth={2.5} dot={{ r: 3 }} />
+                              </LineChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
               </motion.div>

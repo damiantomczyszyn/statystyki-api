@@ -26,7 +26,9 @@ import {
 import { GlassCard } from '../components/GlassCard';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { DataSourceBadge, GlassTooltip, NestedSemiDonutChart } from '../components/ChartsShared';
+import { DeltaBadge, InsightStrip } from '../components/InsightStrip';
 import { SortTh, useSortableData } from '../components/TableControls';
+import { showToast } from '../components/Toast';
 import { MedicinesTabs } from './MedicinesShell';
 import { AGE_GROUPS, GENDERS, VOIVODESHIPS } from '../data/mockDatasets';
 import { fetchDrugProgramDetail, fetchDrugProgramsDashboard } from '../services/nfzApi';
@@ -157,21 +159,26 @@ export const DrugProgramsPage: React.FC<DrugProgramsPageProps> = ({ onNavigate, 
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() =>
-              data &&
+            onClick={() => {
+              if (!data) return;
               exportToCsv(
                 'statystyki-programy-lekowe',
                 ['Kod MZ', 'Kod programu', 'Nazwa programu lekowego', 'Liczba pacjentów', 'Kwota refundacji [zł]'],
                 progSort.sorted.map((p) => [p.mzCode, p.programCode, p.programName, p.patients, p.refund]),
-              )
-            }
+              );
+              showToast('Wyeksportowano programy lekowe do CSV');
+            }}
             className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> CSV
           </button>
           <button
             type="button"
-            onClick={() => data && exportToJson('statystyki-programy-lekowe', data)}
+            onClick={() => {
+              if (!data) return;
+              exportToJson('statystyki-programy-lekowe', data);
+              showToast('Wyeksportowano dane do JSON');
+            }}
             className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
             <Download className="h-3.5 w-3.5 text-blue-400" /> JSON
@@ -299,26 +306,44 @@ export const DrugProgramsPage: React.FC<DrugProgramsPageProps> = ({ onNavigate, 
 
       {!loading && data && (
         <div className="space-y-6">
-          <GlassCard className="grid grid-cols-1 divide-y divide-white/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-            <div className="p-5">
-              <div className="text-xs text-[var(--text-muted)]">Suma kwoty refundacji</div>
-              <div className="mt-1.5 font-display text-2xl font-semibold">
-                <AnimatedCounter value={data.totalRefund} formatter={formatCompactCurrency} />
-              </div>
-            </div>
-            <div className="p-5">
-              <div className="text-xs text-[var(--text-muted)]">Programy w zestawie</div>
-              <div className="mt-1.5 font-display text-2xl font-semibold">
-                <AnimatedCounter value={data.totalPrograms} />
-              </div>
-            </div>
-            <div className="p-5">
-              <div className="text-xs text-[var(--text-muted)]">Najwyższy koszt (TOP 1)</div>
-              <div className="mt-1.5 truncate font-display text-lg font-semibold">
-                {data.programs[0]?.mzCode || '—'} · {formatCompactCurrency(data.programs[0]?.refund || 0)}
-              </div>
-            </div>
-          </GlassCard>
+          {(() => {
+            const yrLast = data.yearly[data.yearly.length - 1];
+            const yrPrev = data.yearly[data.yearly.length - 2];
+            const yoy = yrLast && yrPrev && yrPrev.refund > 0 ? ((yrLast.refund - yrPrev.refund) / yrPrev.refund) * 100 : 0;
+            const top = data.programs[0];
+            return (
+              <>
+                <GlassCard className="grid grid-cols-1 divide-y divide-white/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                  <div className="p-5">
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      <span>Suma kwoty refundacji</span>
+                      <DeltaBadge percent={yoy} />
+                    </div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.totalRefund} formatter={formatCompactCurrency} />
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="text-xs text-[var(--text-muted)]">Programy w zestawie</div>
+                    <div className="mt-1.5 font-display text-2xl font-semibold">
+                      <AnimatedCounter value={data.totalPrograms} />
+                    </div>
+                  </div>
+                  <div className="p-5">
+                    <div className="text-xs text-[var(--text-muted)]">Najwyższy koszt (TOP 1)</div>
+                    <div className="mt-1.5 truncate font-display text-lg font-semibold">
+                      {top?.mzCode || '—'} · {formatCompactCurrency(top?.refund || 0)}
+                    </div>
+                  </div>
+                </GlassCard>
+                {top && (
+                  <InsightStrip
+                    text={`Liderem finansowania jest program ${top.mzCode || top.programCode} (${formatCompactCurrency(top.refund)}, ${formatNumber(top.patients)} pacjentów). Dynamika roczna wydatków w całym segmencie wynosi ${yoy >= 0 ? '+' : ''}${yoy.toFixed(1).replace('.', ',')}% r/r.`}
+                  />
+                )}
+              </>
+            );
+          })()}
 
           {/* Clean 3-Tab Switcher */}
           <div className="flex flex-wrap gap-1.5">
@@ -362,26 +387,34 @@ export const DrugProgramsPage: React.FC<DrugProgramsPageProps> = ({ onNavigate, 
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/5">
-                    {progSort.sorted.map((p) => (
-                      <tr key={p.programCode} className="transition hover:bg-[var(--table-row-hover)]">
-                        <td className="py-3 pr-3 font-mono font-semibold text-blue-400">{p.mzCode || p.programCode}</td>
-                        <td className="py-3 px-2 font-medium">
-                          <div>{p.programName}</div>
-                          <div className="font-mono text-[10px] text-[var(--text-muted)]">{p.programCode}</div>
-                        </td>
-                        <td className="py-3 px-2 text-right font-mono">{formatNumber(p.patients)}</td>
-                        <td className="py-3 px-2 text-right font-mono font-semibold">{formatCurrency(p.refund)}</td>
-                        <td className="py-3 pl-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() => openDetails(p)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium transition hover:border-blue-400/40 hover:text-blue-400"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> wyświetl
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                    {(() => {
+                      const maxRef = Math.max(1, ...progSort.sorted.map((x) => x.refund));
+                      return progSort.sorted.map((p) => (
+                        <tr key={p.programCode} className="transition hover:bg-[var(--table-row-hover)]">
+                          <td className="py-3 pr-3 font-mono font-semibold text-blue-400">{p.mzCode || p.programCode}</td>
+                          <td className="py-3 px-2 font-medium">
+                            <div>{p.programName}</div>
+                            <div className="font-mono text-[10px] text-[var(--text-muted)]">{p.programCode}</div>
+                          </td>
+                          <td className="py-3 px-2 text-right font-mono">{formatNumber(p.patients)}</td>
+                          <td className="py-3 px-2 text-right font-mono font-semibold">
+                            <div>{formatCurrency(p.refund)}</div>
+                            <div className="ml-auto mt-1 h-1 w-20 overflow-hidden rounded-full bg-white/10">
+                              <div className="h-full rounded-full bg-blue-500/80" style={{ width: `${Math.max(4, (p.refund / maxRef) * 100)}%` }} />
+                            </div>
+                          </td>
+                          <td className="py-3 pl-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() => openDetails(p)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium transition hover:border-blue-400/40 hover:text-blue-400"
+                            >
+                              <Eye className="h-3.5 w-3.5" /> wyświetl
+                            </button>
+                          </td>
+                        </tr>
+                      ));
+                    })()}
                   </tbody>
                   <tfoot>
                     <tr className="border-t border-white/15 bg-white/[0.03] text-xs font-semibold">
@@ -503,6 +536,8 @@ export const DrugProgramsPage: React.FC<DrugProgramsPageProps> = ({ onNavigate, 
               className="fixed inset-0 z-[120] flex justify-end bg-slate-950/70 backdrop-blur-sm"
             >
               <motion.div
+                role="dialog"
+                aria-modal="true"
                 initial={{ x: '100%' }}
                 animate={{ x: 0 }}
                 exit={{ x: '100%' }}

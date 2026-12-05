@@ -10,6 +10,7 @@ import {
   Eye,
   HeartPulse,
   Info,
+  Link2,
   Menu,
   Moon,
   Search,
@@ -17,6 +18,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import { showToast } from './Toast';
 import type { ApiMode, BenefitCatalogId, ContrastMode, FontScale, RouteView } from '../types/nfz';
 import { BENEFIT_CATALOGS } from '../data/mockDatasets';
 
@@ -164,6 +166,17 @@ export const Navbar: React.FC<NavbarProps> = ({
                 <span>{apiMode === 'auto' ? 'Live' : 'Demo'}</span>
               </button>
 
+              {/* 1-Click Dark / Light Theme Switch */}
+              <button
+                type="button"
+                onClick={() => onChangeTheme(theme === 'crystal-light' ? 'ultra-dark' : 'crystal-light')}
+                aria-label="Przełącz motyw jasny i ciemny"
+                title={theme === 'crystal-light' ? 'Przełącz na motyw ciemny' : 'Przełącz na motyw jasny'}
+                className="flex items-center justify-center rounded-xl border border-white/10 bg-white/5 p-2 text-[var(--text-secondary)] transition hover:border-white/25 hover:text-[var(--text-primary)]"
+              >
+                {theme === 'crystal-light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+              </button>
+
               {/* WCAG Popover */}
               <div className="relative">
                 <button
@@ -297,21 +310,35 @@ export const Navbar: React.FC<NavbarProps> = ({
         </div>
       </header>
 
-      {/* Non-sticky quiet breadcrumbs */}
+      {/* Non-sticky quiet breadcrumbs + Share current URL button */}
       {route !== 'home' && (
-        <div className="mx-auto mt-4 flex max-w-6xl items-center gap-1.5 px-4 text-xs text-[var(--text-muted)] sm:px-6">
-          {breadcrumbTrail().map((crumb, idx, arr) => (
-            <React.Fragment key={crumb}>
-              {idx === 0 ? (
-                <button type="button" onClick={() => onNavigate('home')} className="transition hover:text-[var(--text-primary)]">
-                  {crumb}
-                </button>
-              ) : (
-                <span className={idx === arr.length - 1 ? 'font-medium text-[var(--text-primary)]' : ''}>{crumb}</span>
-              )}
-              {idx < arr.length - 1 && <ChevronRight className="h-3.5 w-3.5 opacity-50" />}
-            </React.Fragment>
-          ))}
+        <div className="mx-auto mt-4 flex max-w-6xl items-center justify-between gap-2 px-4 text-xs text-[var(--text-muted)] sm:px-6">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {breadcrumbTrail().map((crumb, idx, arr) => (
+              <React.Fragment key={crumb}>
+                {idx === 0 ? (
+                  <button type="button" onClick={() => onNavigate('home')} className="transition hover:text-[var(--text-primary)]">
+                    {crumb}
+                  </button>
+                ) : (
+                  <span className={idx === arr.length - 1 ? 'font-medium text-[var(--text-primary)]' : ''}>{crumb}</span>
+                )}
+                {idx < arr.length - 1 && <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-50" />}
+              </React.Fragment>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(window.location.href).catch(() => {});
+              showToast('Skopiowano bezpośredni link do tego widoku');
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[var(--text-muted)] transition hover:bg-white/5 hover:text-[var(--text-primary)]"
+            title="Skopiuj link do obecnego widoku"
+          >
+            <Link2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Kopiuj link</span>
+          </button>
         </div>
       )}
     </>
@@ -389,6 +416,8 @@ export const FooterAndFloatingHud: React.FC<{
               className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
             >
               <motion.div
+                role="dialog"
+                aria-modal="true"
                 initial={{ scale: 0.95, y: 12, opacity: 0 }}
                 animate={{ scale: 1, y: 0, opacity: 1 }}
                 exit={{ scale: 0.96, y: 8, opacity: 0 }}
