@@ -6,10 +6,10 @@ export const AccessibilityPage: React.FC = () => {
   return (
     <div className="mx-auto max-w-4xl space-y-6 px-4 py-10 sm:px-6">
       <div>
-        <span className="font-mono text-xs font-bold uppercase tracking-widest text-cyan-400">WCAG 2.1 AA</span>
-        <h1 className="mt-1 font-display text-3xl font-bold sm:text-4xl">Dostępność cyfrowa (WCAG)</h1>
+        <span className="text-xs font-medium text-blue-400">WCAG 2.1 AA</span>
+        <h1 className="mt-1 font-display text-2xl font-semibold sm:text-3xl">Dostępność cyfrowa (WCAG)</h1>
         <p className="mt-2 text-sm text-[var(--text-secondary)]">
-          Projekt MedStat ULTRA (open-source) wspiera wytyczne dostępności cyfrowej WCAG 2.1 AA, zapewniając wygodne przeglądanie otwartych danych statystycznych wszystkim użytkownikom.
+          Projekt Statystyki Zdrowia (open-source) wspiera wytyczne dostępności cyfrowej WCAG 2.1 AA, zapewniając wygodne przeglądanie otwartych danych statystycznych.
         </p>
       </div>
 

@@ -1,6 +1,6 @@
-# MedStat ULTRA — Otwarte Statystyki Zdrowia
+# Statystyki Zdrowia — Otwarte Dane Medyczne
 
-Nowoczesny, niezależny interfejs open-source prezentujący publiczne statystyki medyczne z otwartych REST API (`api.nfz.gov.pl`).
+Przejrzysty, niezależny interfejs open-source prezentujący publiczne statystyki medyczne z otwartych REST API (`api.nfz.gov.pl`).
 
 🔗 **Wersja Live (GitHub Pages):** https://damiantomczyszyn.github.io/statystyki-api/
 

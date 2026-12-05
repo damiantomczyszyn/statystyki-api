@@ -8,6 +8,7 @@ import {
   CURATED_PHARMACY_DATA,
   JGP_SECTIONS,
 } from '../data/mockDatasets';
+import { sortAgeRows, sortChronological } from '../components/TableControls';
 import type {
   ApiMode,
   ApiRequestLog,
@@ -257,7 +258,10 @@ export async function fetchBenefitDetail(
     return { data: fallback, source: 'fallback', latencyMs: 1, apiUrl: publicUrl };
   }
 
-  const availableYears: number[] = attrs.years.map((y: any) => Number(y.year)).filter(Boolean);
+  const availableYears: number[] = attrs.years
+    .map((y: any) => Number(y.year))
+    .filter(Boolean)
+    .sort((a: number, b: number) => a - b);
   const targetYear = requestedYear && availableYears.includes(requestedYear)
     ? requestedYear
     : availableYears[availableYears.length - 1];
@@ -369,17 +373,17 @@ export async function fetchBenefitDetail(
       avgHospitalizationUnits: Number(basicRow['average-value-of-hospitalization-units'] ?? fallback.general.avgHospitalizationUnits),
       avgGroupUnits: Number(basicRow['average-value-of-group-units'] ?? fallback.general.avgGroupUnits),
     },
-    byGender: byGender.length ? byGender : fallback.byGender,
-    byAge: byAge.length ? byAge : fallback.byAge,
-    byAdmissionNfz: byAdmissionNfz.length ? byAdmissionNfz : fallback.byAdmissionNfz,
-    byAdmissionDetailed: byAdmissionDetailed.length ? byAdmissionDetailed : fallback.byAdmissionDetailed,
-    byDischarge: byDischarge.length ? byDischarge : fallback.byDischarge,
-    histogram: histogram.length ? histogram : fallback.histogram,
-    byServiceScope: byServiceScope.length ? byServiceScope : fallback.byServiceScope,
-    byProductCategory: byProductCategory.length ? byProductCategory : fallback.byProductCategory,
-    icd9Directional: icd9Directional.length ? icd9Directional : fallback.icd9Directional,
-    icd9All: icd9All.length ? icd9All : fallback.icd9All,
-    icd10Diseases: icd10Diseases.length ? icd10Diseases : fallback.icd10Diseases,
+    byGender: (byGender.length ? byGender : fallback.byGender).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    byAge: sortAgeRows(byAge.length ? byAge : fallback.byAge),
+    byAdmissionNfz: (byAdmissionNfz.length ? byAdmissionNfz : fallback.byAdmissionNfz).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    byAdmissionDetailed: (byAdmissionDetailed.length ? byAdmissionDetailed : fallback.byAdmissionDetailed).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    byDischarge: (byDischarge.length ? byDischarge : fallback.byDischarge).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    histogram: (histogram.length ? histogram : fallback.histogram).sort((a, b) => a.day - b.day),
+    byServiceScope: (byServiceScope.length ? byServiceScope : fallback.byServiceScope).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    byProductCategory: (byProductCategory.length ? byProductCategory : fallback.byProductCategory).sort((a, b) => (b.value ?? b.hospitalizations) - (a.value ?? a.hospitalizations)),
+    icd9Directional: (icd9Directional.length ? icd9Directional : fallback.icd9Directional).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    icd9All: (icd9All.length ? icd9All : fallback.icd9All).sort((a, b) => b.hospitalizations - a.hospitalizations),
+    icd10Diseases: (icd10Diseases.length ? icd10Diseases : fallback.icd10Diseases).sort((a, b) => b.hospitalizations - a.hospitalizations),
   };
 
   return {
@@ -497,12 +501,12 @@ export async function fetchPharmacyDashboard(
           value: Number(rawSums.value ?? 0),
         },
         totalCount: Number(provRes.json.meta?.count ?? provisions.length),
-        provisions,
-        atcBreakdown,
-        topByValue,
-        topByQuantity,
-        monthly,
-        yearly,
+        provisions: provisions.sort((a, b) => b.refund - a.refund),
+        atcBreakdown: atcBreakdown.sort((a, b) => b.refund - a.refund),
+        topByValue: topByValue.sort((a, b) => b.refund - a.refund),
+        topByQuantity: topByQuantity.sort((a, b) => b.quantity - a.quantity),
+        monthly: sortChronological(monthly),
+        yearly: sortChronological(yearly),
       },
       source: 'live',
       latencyMs: provRes.latencyMs,
@@ -634,10 +638,10 @@ export async function fetchDrugProgramsDashboard(
       data: {
         totalRefund: Number(progRes.json.data.sums?.refund ?? CURATED_DRUG_PROGRAMS_DATA.totalRefund),
         totalPrograms: Number(progRes.json.meta?.count ?? programs.length),
-        programs,
-        substances,
-        monthly,
-        yearly,
+        programs: programs.sort((a, b) => b.refund - a.refund),
+        substances: substances.sort((a, b) => b.refund - a.refund),
+        monthly: sortChronological(monthly),
+        yearly: sortChronological(yearly),
       },
       source: 'live',
       latencyMs: progRes.latencyMs,
@@ -716,7 +720,12 @@ export async function fetchDrugProgramDetail(
       : fallback.byAge;
 
     return {
-      data: { program, substances, byGender, byAge },
+      data: {
+        program,
+        substances: substances.sort((a, b) => b.refund - a.refund),
+        byGender: byGender.sort((a, b) => b.refund - a.refund),
+        byAge: sortAgeRows(byAge),
+      },
       source: 'live',
       latencyMs: subR.latencyMs,
       apiUrl: subR.publicUrl,
@@ -783,9 +792,9 @@ export async function fetchChemotherapyDashboard(
       data: {
         totalRefund: Number(subRes.json.data.sums?.refund ?? CURATED_CHEMOTHERAPY_DATA.totalRefund),
         totalSubstances: Number(subRes.json.meta?.count ?? substances.length),
-        substances,
-        monthly,
-        yearly,
+        substances: substances.sort((a, b) => b.refund - a.refund),
+        monthly: sortChronological(monthly),
+        yearly: sortChronological(yearly),
       },
       source: 'live',
       latencyMs: subRes.latencyMs,
@@ -836,18 +845,22 @@ export async function fetchChemotherapyDetail(
     return {
       data: {
         substance,
-        byGender: genArr.map((x: any) => ({
-          label: x['gender-name'] || x.gender || 'nieznana',
-          patients: Number(x['number-of-patients'] ?? 0),
-          refund: Number(x.refund ?? 0),
-        })),
-        byAge: Array.isArray(ageArr) && ageArr.length > 0
-          ? ageArr.map((x: any) => ({
-              label: x['age-group-name'] || x['age-group'] || 'brak danych',
-              patients: Number(x['number-of-patients'] ?? 0),
-              refund: Number(x.refund ?? 0),
-            }))
-          : fallback.byAge,
+        byGender: genArr
+          .map((x: any) => ({
+            label: x['gender-name'] || x.gender || 'nieznana',
+            patients: Number(x['number-of-patients'] ?? 0),
+            refund: Number(x.refund ?? 0),
+          }))
+          .sort((a: DemographicCostRow, b: DemographicCostRow) => b.refund - a.refund),
+        byAge: sortAgeRows(
+          Array.isArray(ageArr) && ageArr.length > 0
+            ? ageArr.map((x: any) => ({
+                label: x['age-group-name'] || x['age-group'] || 'brak danych',
+                patients: Number(x['number-of-patients'] ?? 0),
+                refund: Number(x.refund ?? 0),
+              }))
+            : fallback.byAge,
+        ),
       },
       source: 'live',
       latencyMs: genR?.latencyMs ?? 1,

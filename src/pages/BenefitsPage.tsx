@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  Activity,
   BookOpen,
   Building2,
   Calendar,
@@ -14,7 +13,6 @@ import {
   RotateCcw,
   Search,
   Sparkles,
-  Stethoscope,
   X,
 } from 'lucide-react';
 import {
@@ -34,6 +32,7 @@ import {
 import { GlassCard } from '../components/GlassCard';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { DataSourceBadge, GlassTooltip } from '../components/ChartsShared';
+import { getAgeGroupOrder, SortTh, useSortableData } from '../components/TableControls';
 import {
   BENEFIT_CATALOGS,
   CURATED_BENEFITS,
@@ -42,7 +41,7 @@ import {
   VOIVODESHIPS,
 } from '../data/mockDatasets';
 import { fetchBenefitDetail, fetchJgpSections, searchBenefits } from '../services/nfzApi';
-import type { BenefitCatalogId, BenefitListItem, JgpBenefitDetail } from '../types/nfz';
+import type { BenefitCatalogId, BenefitListItem, JgpBenefitDetail, JgpBreakdownRow, JgpIcdRow } from '../types/nfz';
 import { exportToCsv, exportToJson, formatCurrency, formatNumber, formatPercent } from '../utils/formatters';
 
 interface BenefitsPageProps {
@@ -52,6 +51,8 @@ interface BenefitsPageProps {
 }
 
 type DetailTab = 'basic' | 'billing' | 'medical' | 'cross';
+type BasicLens = 'stay' | 'demographics' | 'modes';
+type MedicalLens = 'icd9dir' | 'icd9all' | 'icd10';
 type CrossMetricKey =
   | 'numberOfHospitalizations'
   | 'numberOfPatients'
@@ -69,13 +70,109 @@ const CROSS_METRICS: { key: CrossMetricKey; label: string }[] = [
   { key: 'numberOfPatients', label: 'Liczba pacjentów' },
   { key: 'percentageOfTotal', label: 'Udział hospitalizacji (%)' },
   { key: 'percentageOfSection', label: 'Udział hospitalizacji w sekcji (%)' },
-  { key: 'medianStayDays', label: 'Długość hospitalizacji - mediana (dni)' },
-  { key: 'modeStayDays', label: 'Długość hospitalizacji - dominanta (dni)' },
+  { key: 'medianStayDays', label: 'Mediana czasu pobytu (dni)' },
+  { key: 'modeStayDays', label: 'Dominanta czasu pobytu (dni)' },
   { key: 'avgGroupValue', label: 'Średnia wartość grupy (zł)' },
   { key: 'avgHospitalizationValue', label: 'Średnia wartość hospitalizacji (zł)' },
-  { key: 'avgGroupUnits', label: 'Średnia wartość jednostek grupy' },
-  { key: 'avgHospitalizationUnits', label: 'Średnia wartość jednostek hospitalizacji' },
+  { key: 'avgGroupUnits', label: 'Średnia liczba jednostek grupy' },
+  { key: 'avgHospitalizationUnits', label: 'Średnia liczba jednostek hospitalizacji' },
 ];
+
+const SortableBreakdownTable: React.FC<{
+  rows: JgpBreakdownRow[];
+  firstColLabel: string;
+  showValue?: boolean;
+  defaultSortKey?: 'label' | 'hospitalizations' | 'percentage' | 'medianStayDays' | 'value';
+  useAgeOrder?: boolean;
+}> = ({ rows, firstColLabel, showValue = false, defaultSortKey = 'hospitalizations', useAgeOrder = false }) => {
+  const { sorted, sort, toggleSort } = useSortableData(
+    rows,
+    { key: defaultSortKey, direction: useAgeOrder && defaultSortKey === 'label' ? 'asc' : 'desc' },
+    {
+      label: (r) => (useAgeOrder ? getAgeGroupOrder(r.label) : r.label),
+      hospitalizations: (r) => r.hospitalizations,
+      percentage: (r) => r.percentage,
+      medianStayDays: (r) => r.medianStayDays,
+      value: (r) => r.value ?? 0,
+    },
+  );
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead>
+          <tr className="border-b border-white/10">
+            <SortTh label={firstColLabel} active={sort.key === 'label'} direction={sort.direction} onClick={() => toggleSort('label')} className="pr-3" />
+            <SortTh label="Hospitalizacje" active={sort.key === 'hospitalizations'} direction={sort.direction} onClick={() => toggleSort('hospitalizations')} align="right" className="px-2" />
+            <SortTh label="Udział" active={sort.key === 'percentage'} direction={sort.direction} onClick={() => toggleSort('percentage')} align="right" className="px-2" />
+            {showValue ? (
+              <SortTh label="Wartość [zł]" active={sort.key === 'value'} direction={sort.direction} onClick={() => toggleSort('value')} align="right" className="pl-2" />
+            ) : (
+              <SortTh label="Mediana pobytu" active={sort.key === 'medianStayDays'} direction={sort.direction} onClick={() => toggleSort('medianStayDays')} align="right" className="pl-2" />
+            )}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-white/5">
+          {sorted.map((r) => (
+            <tr key={`${r.label}-${r.code ?? ''}`} className="transition hover:bg-[var(--table-row-hover)]">
+              <td className="py-2.5 pr-3 font-medium">
+                {r.label.toLowerCase().includes('zgon') ? <span className="text-rose-300">{r.label}</span> : r.label}
+              </td>
+              <td className="py-2.5 px-2 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
+              <td className="py-2.5 px-2 text-right font-mono text-[var(--text-secondary)]">{formatPercent(r.percentage)}</td>
+              {showValue ? (
+                <td className="py-2.5 pl-2 text-right font-mono font-medium">{formatCurrency(r.value ?? 0)}</td>
+              ) : (
+                <td className="py-2.5 pl-2 text-right font-mono text-[var(--text-secondary)]">{r.medianStayDays} dni</td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
+
+const SortableIcdTable: React.FC<{ rows: JgpIcdRow[]; codeHeader: string }> = ({ rows, codeHeader }) => {
+  const { sorted, sort, toggleSort } = useSortableData(
+    rows,
+    { key: 'hospitalizations', direction: 'desc' },
+    {
+      code: (r) => r.code,
+      name: (r) => r.name,
+      hospitalizations: (r) => r.hospitalizations,
+      percentage: (r) => r.percentage,
+      medianStayDays: (r) => r.medianStayDays,
+    },
+  );
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-xs">
+        <thead>
+          <tr className="border-b border-white/10">
+            <SortTh label={codeHeader} active={sort.key === 'code'} direction={sort.direction} onClick={() => toggleSort('code')} className="pr-3" />
+            <SortTh label="Nazwa" active={sort.key === 'name'} direction={sort.direction} onClick={() => toggleSort('name')} className="px-2" />
+            <SortTh label="Hospitalizacje" active={sort.key === 'hospitalizations'} direction={sort.direction} onClick={() => toggleSort('hospitalizations')} align="right" className="px-2" />
+            <SortTh label="Udział" active={sort.key === 'percentage'} direction={sort.direction} onClick={() => toggleSort('percentage')} align="right" className="px-2" />
+            <SortTh label="Mediana" active={sort.key === 'medianStayDays'} direction={sort.direction} onClick={() => toggleSort('medianStayDays')} align="right" className="pl-2" />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-white/5">
+          {sorted.map((r) => (
+            <tr key={`${r.code}-${r.name}`} className="transition hover:bg-[var(--table-row-hover)]">
+              <td className="py-2.5 pr-3 font-mono font-semibold text-blue-400">{r.code}</td>
+              <td className="py-2.5 px-2 font-medium">{r.name}</td>
+              <td className="py-2.5 px-2 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
+              <td className="py-2.5 px-2 text-right font-mono text-[var(--text-secondary)]">{formatPercent(r.percentage)}</td>
+              <td className="py-2.5 pl-2 text-right font-mono text-[var(--text-secondary)]">{r.medianStayDays} dni</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCatalog, initialBenefit }) => {
   const [sections, setSections] = useState<string[]>(JGP_SECTIONS);
@@ -94,15 +191,16 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<DetailTab>('basic');
+  const [basicLens, setBasicLens] = useState<BasicLens>('stay');
+  const [medicalLens, setMedicalLens] = useState<MedicalLens>('icd9dir');
   const [admissionView, setAdmissionView] = useState<'nfz' | 'detailed'>('nfz');
 
-  // Dictionary & Breakdown Modals
   const [dictModal, setDictModal] = useState<'section' | 'benefit' | null>(null);
   const [dictFilter, setDictFilter] = useState('');
   const [breakdownModal, setBreakdownModal] = useState<'branch' | 'hospital' | null>(null);
   const [icdFilter, setIcdFilter] = useState('');
 
-  // Cross-Sectional Analysis Controls
+  // Cross-Sectional Controls
   const [crossMetric, setCrossMetric] = useState<CrossMetricKey>('numberOfHospitalizations');
   const [crossMainType, setCrossMainType] = useState<'line' | 'bar'>('line');
   const [crossSplitBy, setCrossSplitBy] = useState<'gender' | 'age'>('gender');
@@ -110,10 +208,9 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
   const [crossBranch, setCrossBranch] = useState<string>('');
   const [crossHospitalType, setCrossHospitalType] = useState<string>('wszystkie typy szpitali');
 
-  // Sync catalog changes
   useEffect(() => {
     if (catalog === '1a') {
-      fetchJgpSections('1a').then((r) => setSections(r.data));
+      fetchJgpSections('1a').then((r) => setSections([...r.data].sort((a, b) => a.localeCompare(b, 'pl'))));
     }
     const matchingCurated = CURATED_BENEFITS.filter((b) => b.catalog === catalog);
     setSuggestions(matchingCurated);
@@ -126,7 +223,6 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
     setSearchInput('');
   }, [catalog, initialBenefit]);
 
-  // Fetch detail whenever benefit or year changes
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -143,6 +239,17 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
       active = false;
     };
   }, [selectedBenefit, selectedYear]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDictModal(null);
+        setBreakdownModal(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const handleSearchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -169,42 +276,75 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
     return () => clearTimeout(t);
   }, [dictFilter, dictModal, catalog, selectedSection]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setDictModal(null);
-        setBreakdownModal(null);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
   const catalogMeta = BENEFIT_CATALOGS.find((c) => c.id === catalog) || BENEFIT_CATALOGS[0];
 
-  // Cross-sectional scaled series
+  // Chronologically ordered cross-sectional chart series
   const crossData = useMemo(() => {
     if (!detail) return [];
     const branchScale = crossBranch ? 0.085 : 1;
     const hospScale = crossHospitalType === 'wszystkie typy szpitali' ? 1 : 0.24;
     const scale = branchScale * hospScale;
     const isCountMetric = crossMetric === 'numberOfHospitalizations' || crossMetric === 'numberOfPatients';
-    return detail.crossSectional.map((pt) => ({
-      year: String(pt.year),
-      mainVal: isCountMetric ? Math.round(pt[crossMetric] * scale) : pt[crossMetric],
-      Kobieta: Math.round(pt.byGender.kobieta * scale),
-      Mężczyzna: Math.round(pt.byGender.mezczyzna * scale),
-      'poniżej 40': Math.round(pt.byAge['poniżej 40'] * scale),
-      '41 - 60': Math.round(pt.byAge['41 - 60'] * scale),
-      '61 - 80': Math.round(pt.byAge['61 - 80'] * scale),
-      '81 i więcej': Math.round(pt.byAge['81 i więcej'] * scale),
-    }));
+    return [...detail.crossSectional]
+      .sort((a, b) => a.year - b.year)
+      .map((pt) => ({
+        year: String(pt.year),
+        yearNum: pt.year,
+        mainVal: isCountMetric ? Math.round(pt[crossMetric] * scale) : pt[crossMetric],
+        Kobieta: Math.round(pt.byGender.kobieta * scale),
+        Mężczyzna: Math.round(pt.byGender.mezczyzna * scale),
+        'poniżej 40': Math.round(pt.byAge['poniżej 40'] * scale),
+        '41 - 60': Math.round(pt.byAge['41 - 60'] * scale),
+        '61 - 80': Math.round(pt.byAge['61 - 80'] * scale),
+        '81 i więcej': Math.round(pt.byAge['81 i więcej'] * scale),
+        rawHosp: Math.round(pt.numberOfHospitalizations * scale),
+        rawPatients: Math.round(pt.numberOfPatients * scale),
+        medianStayDays: pt.medianStayDays,
+        avgGroupValue: pt.avgGroupValue,
+      }));
   }, [detail, crossMetric, crossBranch, crossHospitalType]);
+
+  // Sortable regional branches
+  const branchSort = useSortableData(
+    detail?.byBranch || [],
+    { key: 'hospitalizations', direction: 'desc' },
+    {
+      branchName: (b) => b.branchName,
+      hospitalizations: (b) => b.hospitalizations,
+      percentage: (b) => b.percentage,
+      medianStayDays: (b) => b.medianStayDays,
+    },
+  );
+
+  // Sortable multi-year table (newest year first by default)
+  const crossTableSort = useSortableData(
+    crossData,
+    { key: 'yearNum', direction: 'desc' },
+    {
+      yearNum: (y) => y.yearNum,
+      rawHosp: (y) => y.rawHosp,
+      rawPatients: (y) => y.rawPatients,
+      medianStayDays: (y) => y.medianStayDays,
+      avgGroupValue: (y) => y.avgGroupValue,
+    },
+  );
+
+  const activeMedicalRows = useMemo(() => {
+    if (!detail) return [];
+    const src =
+      medicalLens === 'icd9dir'
+        ? detail.icd9Directional
+        : medicalLens === 'icd9all'
+          ? detail.icd9All
+          : detail.icd10Diseases;
+    const q = icdFilter.trim().toLowerCase();
+    return src.filter((r) => !q || r.code.toLowerCase().includes(q) || r.name.toLowerCase().includes(q));
+  }, [detail, medicalLens, icdFilter]);
 
   const handleExportCurrent = () => {
     if (!detail) return;
     exportToCsv(
-      `nfz-swiadczenie-${detail.code}-${detail.selectedYear}`,
+      `statystyki-swiadczenie-${detail.code}-${detail.selectedYear}`,
       ['Kategoria', 'Liczba hospitalizacji', 'Udział (%)', 'Mediana czasu pobytu (dni)'],
       [
         ...detail.byGender.map((r) => [`Płeć: ${r.label}`, r.hospitalizations, r.percentage, r.medianStayDays]),
@@ -216,40 +356,37 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-      {/* Header + Catalog Switcher */}
-      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+    <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
+      {/* Calm Page Header */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-mono text-xs font-bold uppercase tracking-widest text-cyan-400">
-              Statystyka Świadczenia · Katalog {catalog.toUpperCase()}
-            </span>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-medium text-blue-400">Katalog {catalog.toUpperCase()}</span>
             <DataSourceBadge {...metaSource} />
           </div>
-          <h1 className="mt-1.5 font-display text-2xl font-bold sm:text-4xl">{catalogMeta.fullName}</h1>
-          <p className="mt-1 text-sm text-[var(--text-secondary)]">{catalogMeta.description}</p>
+          <h1 className="mt-1.5 font-display text-2xl font-semibold sm:text-3xl">{catalogMeta.shortName}</h1>
+          <p className="mt-1 max-w-2xl text-sm text-[var(--text-secondary)]">{catalogMeta.description}</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleExportCurrent}
-            className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition hover:border-cyan-400/50"
+            className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> Eksport CSV
+            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-400" /> CSV
           </button>
           <button
             type="button"
-            onClick={() => detail && exportToJson(`nfz-swiadczenie-${detail.code}-${detail.selectedYear}`, detail)}
-            className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition hover:border-cyan-400/50"
+            onClick={() => detail && exportToJson(`statystyki-swiadczenie-${detail.code}-${detail.selectedYear}`, detail)}
+            className="glass-panel inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition hover:border-blue-400/40"
           >
-            <Download className="h-3.5 w-3.5 text-cyan-400" /> JSON
+            <Download className="h-3.5 w-3.5 text-blue-400" /> JSON
           </button>
         </div>
       </div>
 
-      {/* 5 Catalog Switcher Pills */}
-      <div className="flex flex-wrap gap-2 rounded-2xl border border-white/10 bg-white/[0.03] p-1.5">
+      {/* Unified Calm 5-Catalog Switcher */}
+      <div className="flex flex-wrap gap-1.5 rounded-2xl border border-white/10 bg-white/[0.03] p-1.5">
         {BENEFIT_CATALOGS.map((cat) => {
           const active = cat.id === catalog;
           return (
@@ -257,38 +394,36 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               key={cat.id}
               type="button"
               onClick={() => onChangeCatalog(cat.id)}
-              className={`relative flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
-                active ? 'text-white' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              className={`relative rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+                active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {active && (
                 <motion.span
                   layoutId="benefit-catalog-pill"
-                  transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-                  className={`absolute inset-0 -z-10 rounded-xl bg-gradient-to-r ${cat.accent} shadow-lg`}
+                  transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                  className="absolute inset-0 -z-10 rounded-xl bg-blue-500/18 ring-1 ring-blue-400/35"
                 />
               )}
-              <span className="font-mono text-[10px] opacity-80">{cat.id.toUpperCase()}</span>
-              <span>{cat.shortName}</span>
+              <span className="mr-1.5 font-mono text-[10px] text-[var(--text-muted)]">{cat.id.toUpperCase()}</span>
+              {cat.shortName}
             </button>
           );
         })}
       </div>
 
-      {/* Search & Dictionary Form */}
-      <GlassCard strong className="p-5">
-        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      {/* Uncluttered Search Card */}
+      <GlassCard className="p-5">
+        <form onSubmit={handleSearchSubmit} className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
           {catalog === '1a' && (
             <div className="lg:col-span-4">
-              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-                Sekcja JGP
-              </label>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">Sekcja JGP</label>
               <div className="flex gap-1.5">
                 <input
                   value={selectedSection}
                   onChange={(e) => setSelectedSection(e.target.value)}
-                  placeholder="wybierz nazwę sekcji ze słownika..."
-                  className="glass-input w-full rounded-xl px-3.5 py-2.5 text-xs"
+                  placeholder="Wszystkie sekcje..."
+                  className="glass-input w-full rounded-xl px-3 py-2 text-xs"
                 />
                 <button
                   type="button"
@@ -296,8 +431,8 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                     setDictFilter('');
                     setDictModal('section');
                   }}
-                  title="Słownik sekcji jednorodnych grup pacjentów"
-                  className="flex shrink-0 items-center justify-center rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-cyan-300 transition hover:bg-cyan-500/25"
+                  title="Otwórz słownik sekcji JGP"
+                  className="flex shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 px-3 text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
                 >
                   <BookOpen className="h-4 w-4" />
                 </button>
@@ -306,26 +441,25 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
           )}
 
           <div className={catalog === '1a' ? 'lg:col-span-5' : 'lg:col-span-9'}>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              {catalog === '1a' ? 'Nazwa JGP lub kod produktu' : 'Nazwa świadczenia lub kod NFZ'}
+            <label className="mb-1.5 block text-xs font-medium text-[var(--text-secondary)]">
+              {catalog === '1a' ? 'Nazwa grupy JGP lub kod' : 'Nazwa świadczenia lub kod'}
             </label>
             <div className="flex gap-1.5">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cyan-400" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder="np. E10, zawał, zaćma, udar, biodro..."
-                  className="glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs"
+                  placeholder="np. E10, zaćma, udar, biodro..."
+                  className="glass-input w-full rounded-xl py-2 pl-9 pr-3 text-xs"
                 />
               </div>
               <button
                 type="button"
                 onClick={openBenefitDictionary}
-                title="Słownik nazw świadczeń"
-                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/25"
+                className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
               >
-                <BookOpen className="h-4 w-4" />
+                <BookOpen className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">Słownik</span>
               </button>
             </div>
@@ -338,24 +472,24 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                 setSelectedSection('');
                 setSearchInput('');
               }}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2.5 text-xs font-semibold hover:bg-white/10"
+              className="rounded-xl border border-white/10 bg-white/5 p-2 text-[var(--text-secondary)] hover:bg-white/10"
+              title="Wyczyść"
             >
-              <RotateCcw className="h-3.5 w-3.5" /> Wyczyść
+              <RotateCcw className="h-4 w-4" />
             </button>
             <button
               type="submit"
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg transition hover:brightness-110"
+              className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-blue-500"
             >
-              <Search className="h-3.5 w-3.5" /> Wyszukaj
+              <Search className="h-3.5 w-3.5" /> Szukaj
             </button>
           </div>
         </form>
 
-        {/* Quick-Pick Benefit Chips (eliminates old portal's empty-search friction!) */}
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/10 pt-3.5">
-          <span className="text-[11px] font-semibold text-[var(--text-muted)]">Popularne w tym katalogu:</span>
+        <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-3">
+          <span className="mr-1 text-[11px] text-[var(--text-muted)]">Przykłady:</span>
           {CURATED_BENEFITS.filter((b) => b.catalog === catalog)
-            .slice(0, 6)
+            .slice(0, 5)
             .map((b) => {
               const active = b.code === selectedBenefit.code;
               return (
@@ -363,48 +497,40 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                   key={b.code}
                   type="button"
                   onClick={() => setSelectedBenefit(b)}
-                  className={`rounded-full border px-3 py-1 text-[11px] font-medium transition ${
+                  className={`rounded-lg px-2.5 py-1 text-[11px] transition ${
                     active
-                      ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
-                      : 'border-white/10 bg-white/5 text-[var(--text-secondary)] hover:border-cyan-400/40'
+                      ? 'bg-blue-500/20 font-medium text-blue-300 ring-1 ring-blue-400/35'
+                      : 'bg-white/5 text-[var(--text-secondary)] hover:bg-white/10'
                   }`}
                 >
-                  {b.name.length > 36 ? `${b.name.slice(0, 36)}…` : b.name}
+                  {b.name.length > 34 ? `${b.name.slice(0, 34)}…` : b.name}
                 </button>
               );
             })}
         </div>
       </GlassCard>
 
-      {/* Active Benefit Header Card + Year Switcher */}
+      {/* Selected Benefit Summary & Main Tabs */}
       {detail && (
         <GlassCard strong className="p-5 sm:p-6">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-lg bg-blue-500/20 px-2.5 py-0.5 font-mono text-xs font-bold text-cyan-300 ring-1 ring-cyan-400/30">
-                  {detail.code}
-                </span>
-                {detail.name.includes('*') && (
-                  <span className="rounded-lg bg-violet-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-violet-300">
-                    (*) Grupa zabiegowa
-                  </span>
-                )}
-                {detail.section && (
-                  <span className="text-xs text-[var(--text-muted)]">{detail.section}</span>
-                )}
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+                <span className="font-mono text-blue-400">{detail.code}</span>
+                {detail.name.includes('*') && <span>· grupa zabiegowa (*)</span>}
+                {detail.section && <span>· {detail.section}</span>}
               </div>
-              <h2 className="mt-2 font-display text-xl font-bold sm:text-2xl">{detail.name}</h2>
+              <h2 className="mt-1.5 font-display text-xl font-semibold sm:text-2xl">{detail.name}</h2>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2">
-                <Calendar className="h-4 w-4 text-cyan-400" />
-                <span className="text-xs text-[var(--text-muted)]">Dane dla roku:</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5">
+                <Calendar className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                <span className="text-xs text-[var(--text-muted)]">Rok:</span>
                 <select
                   value={selectedYear}
                   onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  className="glass-input rounded-lg px-2 py-1 font-mono text-xs font-bold"
+                  className="glass-input rounded-lg px-2 py-0.5 font-mono text-xs font-medium"
                 >
                   {[...detail.availableYears].reverse().map((yr) => (
                     <option key={yr} value={yr}>
@@ -416,27 +542,62 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               <button
                 type="button"
                 onClick={() => setBreakdownModal('branch')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/35 bg-cyan-500/15 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/25"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
               >
-                <MapPin className="h-3.5 w-3.5" /> 16 OW NFZ
+                <MapPin className="h-3.5 w-3.5 text-blue-400" /> 16 oddziałów
               </button>
               <button
                 type="button"
                 onClick={() => setBreakdownModal('hospital')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-400/35 bg-indigo-500/15 px-3 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs font-medium text-[var(--text-secondary)] transition hover:border-blue-400/40 hover:text-[var(--text-primary)]"
               >
-                <Hospital className="h-3.5 w-3.5" /> Typy szpitali
+                <Hospital className="h-3.5 w-3.5 text-blue-400" /> Typy szpitali
               </button>
             </div>
           </div>
 
-          {/* 4 Official NFZ Detail Sub-Tabs */}
-          <div className="mt-5 flex flex-wrap gap-2 border-t border-white/10 pt-4">
+          {/* 4 Main Key Numbers + Subtle Secondary Strip */}
+          <div className="mt-6 grid grid-cols-2 gap-4 border-y border-white/10 py-5 sm:grid-cols-4">
+            <div>
+              <div className="text-xs text-[var(--text-muted)]">Pacjenci</div>
+              <div className="mt-1 font-display text-2xl font-semibold">
+                <AnimatedCounter value={detail.general.numberOfPatients} formatter={(n) => formatNumber(Math.round(n))} />
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-[var(--text-muted)]">Hospitalizacje</div>
+              <div className="mt-1 font-display text-2xl font-semibold">
+                <AnimatedCounter value={detail.general.numberOfHospitalizations} formatter={(n) => formatNumber(Math.round(n))} />
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-[var(--text-muted)]">Mediana czasu pobytu</div>
+              <div className="mt-1 font-display text-2xl font-semibold">
+                {detail.general.medianStayDays} <span className="text-sm font-normal text-[var(--text-muted)]">dni</span>
+              </div>
+            </div>
+            <div>
+              <div className="text-xs text-[var(--text-muted)]">Średnia wartość grupy</div>
+              <div className="mt-1 font-display text-2xl font-semibold">
+                {formatCurrency(detail.general.avgGroupValue, 0)}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-[var(--text-muted)]">
+            <span>Wsp. rehospitalizacji: <strong className="font-mono text-[var(--text-secondary)]">{detail.general.rehospitalizationRatio.toFixed(2).replace('.', ',')}</strong></span>
+            <span>Udział ogółem: <strong className="font-mono text-[var(--text-secondary)]">{formatPercent(detail.general.percentageOfTotal)}</strong></span>
+            <span>Udział w sekcji: <strong className="font-mono text-[var(--text-secondary)]">{formatPercent(detail.general.percentageOfSection)}</strong></span>
+            <span>Dominanta pobytu: <strong className="font-mono text-[var(--text-secondary)]">{detail.general.modeStayDays} dni</strong></span>
+          </div>
+
+          {/* 4 Main Section Tabs */}
+          <div className="mt-5 flex flex-wrap gap-1.5 border-t border-white/10 pt-4">
             {(
               [
                 { id: 'basic', label: 'Dane ogólne' },
                 { id: 'billing', label: 'Dane rozliczeniowe' },
-                { id: 'medical', label: 'Dane medyczne (ICD-9 / ICD-10)' },
+                { id: 'medical', label: 'Dane medyczne (ICD)' },
                 { id: 'cross', label: 'Analiza przekrojowa' },
               ] as { id: DetailTab; label: string }[]
             ).map((t) => {
@@ -446,15 +607,15 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`relative rounded-xl px-4 py-2 text-xs font-bold transition ${
-                    active ? 'text-white' : 'text-[var(--text-secondary)] hover:bg-white/5 hover:text-[var(--text-primary)]'
+                  className={`relative rounded-xl px-4 py-2 text-xs font-medium transition ${
+                    active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:bg-white/5'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId="jgp-subtab-pill"
-                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                      className="absolute inset-0 -z-10 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 shadow-lg"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 -z-10 rounded-xl bg-blue-500/18 ring-1 ring-blue-400/35"
                     />
                   )}
                   {t.label}
@@ -466,383 +627,226 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
       )}
 
       {loading && (
-        <div className="glass-panel flex items-center justify-center gap-3 rounded-2xl py-16 text-sm text-cyan-300">
-          <Sparkles className="h-5 w-5 animate-spin" />
-          Pobieranie zestawień statystycznych NFZ...
+        <div className="glass-panel flex items-center justify-center gap-2.5 rounded-2xl py-16 text-sm text-[var(--text-secondary)]">
+          <Sparkles className="h-4 w-4 animate-spin text-blue-400" />
+          Wczytywanie danych...
         </div>
       )}
 
       {/* ================================================================
-          DETAIL TAB 1: DANE OGÓLNE
+          TAB 1: DANE OGÓLNE (FOCUSED 3-LENS VIEW — NO OVERLOAD!)
       ================================================================ */}
       {!loading && detail && activeTab === 'basic' && (
-        <motion.div
-          key="tab-basic"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="space-y-6"
-        >
-          {/* 7 Official Summary KPI Cards */}
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4 lg:grid-cols-7">
-            {[
-              { label: 'Liczba pacjentów', val: detail.general.numberOfPatients, fmt: (n: number) => formatNumber(Math.round(n)), color: 'text-cyan-300' },
-              { label: 'Liczba hospitalizacji', val: detail.general.numberOfHospitalizations, fmt: (n: number) => formatNumber(Math.round(n)), color: 'text-blue-300' },
-              { label: 'Wsp. rehospitalizacji', val: detail.general.rehospitalizationRatio, fmt: (n: number) => n.toFixed(2).replace('.', ','), color: 'text-violet-300' },
-              { label: 'Udział hospitalizacji', val: detail.general.percentageOfTotal, fmt: (n: number) => formatPercent(n), color: 'text-emerald-300' },
-              { label: 'Udział w sekcji', val: detail.general.percentageOfSection, fmt: (n: number) => formatPercent(n), color: 'text-teal-300' },
-              { label: 'Mediana pobytu', val: detail.general.medianStayDays, fmt: (n: number) => `${Math.round(n)} dni`, color: 'text-amber-300' },
-              { label: 'Dominanta pobytu', val: detail.general.modeStayDays, fmt: (n: number) => `${Math.round(n)} dni`, color: 'text-rose-300' },
-            ].map((kpi) => (
-              <GlassCard key={kpi.label} hoverLift className="p-4">
-                <div className="text-[11px] font-medium leading-snug text-[var(--text-muted)]">{kpi.label}</div>
-                <div className={`mt-2 font-display text-xl font-bold ${kpi.color}`}>
-                  <AnimatedCounter value={kpi.val} formatter={kpi.fmt} />
-                </div>
-              </GlassCard>
+        <div className="space-y-5">
+          {/* Focused Sub-View Switcher */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'stay', label: 'Czas pobytu (histogram)' },
+                { id: 'demographics', label: 'Płeć i wiek pacjentów' },
+                { id: 'modes', label: 'Tryby przyjęcia i wypisu' },
+              ] as { id: BasicLens; label: string }[]
+            ).map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => setBasicLens(l.id)}
+                className={`rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+                  basicLens === l.id
+                    ? 'bg-blue-600 text-white'
+                    : 'border border-white/10 bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {l.label}
+              </button>
             ))}
           </div>
 
-          {/* Histogram Czasu Pobytu + Age Distribution */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <GlassCard className="p-5 lg:col-span-7">
-              <div className="mb-3 flex items-center justify-between">
+          {basicLens === 'stay' && (
+            <GlassCard className="p-6">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="font-display text-base font-bold">Histogram czasu pobytu</h3>
-                  <p className="text-xs text-[var(--text-muted)]">Rozkład liczby hospitalizacji wg długości pobytu (dni)</p>
+                  <h3 className="font-display text-base font-semibold">Histogram długości pobytu</h3>
+                  <p className="text-xs text-[var(--text-muted)]">Kolejność rosnąca wg liczby dni pobytu w szpitalu</p>
                 </div>
-                <span className="rounded-lg bg-cyan-500/15 px-2.5 py-1 font-mono text-xs text-cyan-300">
-                  Mediana: {detail.general.medianStayDays} dni
+                <span className="rounded-lg bg-white/5 px-3 py-1 font-mono text-xs text-[var(--text-secondary)]">
+                  Mediana: {detail.general.medianStayDays} dni · Dominanta: {detail.general.modeStayDays} dni
                 </span>
               </div>
-              <div className="h-64 w-full">
+              <div className="h-72 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={detail.histogram}>
                     <defs>
-                      <linearGradient id="histGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.7} />
-                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.05} />
+                      <linearGradient id="stayBlue" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.45} />
+                        <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.02} />
                       </linearGradient>
                     </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-                    <XAxis dataKey="day" tick={{ fill: '#94a3b8', fontSize: 11 }} label={{ value: 'Dni', position: 'insideBottomRight', fill: '#94a3b8', fontSize: 11 }} />
-                    <YAxis tick={{ fill: '#94a3b8', fontSize: 11 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                    <XAxis dataKey="day" tick={{ fill: '#8b99b0', fontSize: 11 }} />
+                    <YAxis tick={{ fill: '#8b99b0', fontSize: 11 }} />
                     <Tooltip content={<GlassTooltip />} />
-                    <Area type="monotone" dataKey="count" name="Liczba hospitalizacji" stroke="#38bdf8" strokeWidth={2.5} fill="url(#histGrad)" />
+                    <Area type="monotone" dataKey="count" name="Liczba hospitalizacji" stroke="#3b82f6" strokeWidth={2} fill="url(#stayBlue)" />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
             </GlassCard>
+          )}
 
-            <GlassCard className="p-5 lg:col-span-5">
-              <div className="mb-3">
-                <h3 className="font-display text-base font-bold">Wiek pacjenta (r.ż.)</h3>
-                <p className="text-xs text-[var(--text-muted)]">Hospitalizacje i mediana pobytu w grupach wiekowych</p>
-              </div>
-              <div className="h-44 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={detail.byAge}>
-                    <XAxis dataKey="label" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-                    <Tooltip content={<GlassTooltip />} />
-                    <Bar dataKey="hospitalizations" name="Liczba hospitalizacji" fill="#818cf8" radius={[8, 8, 2, 2]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="mt-3 max-h-36 overflow-y-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="text-[11px] text-[var(--text-muted)]">
-                    <tr className="border-b border-white/10">
-                      <th className="py-1.5">Wiek</th>
-                      <th className="py-1.5 text-right">Hosp.</th>
-                      <th className="py-1.5 text-right">Udział</th>
-                      <th className="py-1.5 text-right">Mediana</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {detail.byAge.map((r) => (
-                      <tr key={r.label}>
-                        <td className="py-1.5 font-medium">{r.label}</td>
-                        <td className="py-1.5 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                        <td className="py-1.5 text-right font-mono text-cyan-300">{formatPercent(r.percentage)}</td>
-                        <td className="py-1.5 text-right font-mono">{r.medianStayDays} d</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </GlassCard>
-          </div>
-
-          {/* Gender, Admission Mode & Discharge Mode Tables */}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {/* Gender + Admission */}
-            <GlassCard className="space-y-6 p-5">
-              <div>
-                <h3 className="font-display text-base font-bold">Płeć pacjenta</h3>
-                <div className="mt-3 space-y-2.5">
+          {basicLens === 'demographics' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+              <GlassCard className="p-6 lg:col-span-5">
+                <h3 className="font-display text-base font-semibold">Płeć pacjenta</h3>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">Posortowane malejąco wg liczby hospitalizacji</p>
+                <div className="mt-5 space-y-4">
                   {detail.byGender.map((g, i) => (
-                    <div key={g.label} className="space-y-1">
+                    <div key={g.label} className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold capitalize">{g.label}</span>
+                        <span className="font-medium capitalize">{g.label}</span>
                         <span className="font-mono text-[var(--text-secondary)]">
                           {formatNumber(g.hospitalizations)} ({formatPercent(g.percentage)}) · mediana {g.medianStayDays} dni
                         </span>
                       </div>
-                      <div className="h-2.5 overflow-hidden rounded-full bg-white/10">
-                        <motion.div
-                          initial={{ width: 0 }}
-                          animate={{ width: `${Math.min(100, g.percentage)}%` }}
-                          transition={{ duration: 0.75, ease: 'easeOut' }}
-                          className={`h-full rounded-full ${i === 0 ? 'bg-gradient-to-r from-cyan-400 to-blue-500' : 'bg-gradient-to-r from-violet-400 to-pink-500'}`}
+                      <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className={`h-full rounded-full ${i === 0 ? 'bg-blue-500' : 'bg-sky-400/75'}`}
+                          style={{ width: `${Math.min(100, g.percentage)}%` }}
                         />
                       </div>
                     </div>
                   ))}
                 </div>
-              </div>
+              </GlassCard>
 
-              <div className="border-t border-white/10 pt-5">
-                <div className="mb-3 flex items-center justify-between gap-2">
-                  <h3 className="font-display text-base font-bold">Tryb przyjęcia pacjenta</h3>
+              <GlassCard className="p-6 lg:col-span-7">
+                <h3 className="font-display text-base font-semibold">Grupy wiekowe pacjentów</h3>
+                <p className="mt-0.5 text-xs text-[var(--text-muted)]">Naturalna kolejność grup wiekowych — kliknij nagłówek kolumny, aby zmienić sortowanie</p>
+                <div className="my-4 h-44 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={detail.byAge}>
+                      <XAxis dataKey="label" tick={{ fill: '#8b99b0', fontSize: 11 }} axisLine={false} tickLine={false} />
+                      <Tooltip content={<GlassTooltip />} />
+                      <Bar dataKey="hospitalizations" name="Liczba hospitalizacji" fill="#3b82f6" radius={[6, 6, 2, 2]} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+                <SortableBreakdownTable
+                  rows={detail.byAge}
+                  firstColLabel="Wiek pacjenta (r.ż.)"
+                  defaultSortKey="label"
+                  useAgeOrder
+                />
+              </GlassCard>
+            </div>
+          )}
+
+          {basicLens === 'modes' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <GlassCard className="p-6">
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-display text-base font-semibold">Tryb przyjęcia</h3>
                   <div className="flex rounded-lg bg-white/5 p-0.5 text-[11px]">
                     <button
                       type="button"
                       onClick={() => setAdmissionView('nfz')}
-                      className={`rounded-md px-2.5 py-1 font-semibold ${admissionView === 'nfz' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
+                      className={`rounded-md px-2.5 py-1 font-medium ${admissionView === 'nfz' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
                     >
-                      Kategoryzacja NFZ
+                      Kategorie
                     </button>
                     <button
                       type="button"
                       onClick={() => setAdmissionView('detailed')}
-                      className={`rounded-md px-2.5 py-1 font-semibold ${admissionView === 'detailed' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
+                      className={`rounded-md px-2.5 py-1 font-medium ${admissionView === 'detailed' ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)]'}`}
                     >
                       Szczegółowy
                     </button>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                        <th className="py-2 pr-2">Tryb przyjęcia</th>
-                        <th className="py-2 px-2 text-right">Hosp.</th>
-                        <th className="py-2 px-2 text-right">Udział</th>
-                        <th className="py-2 pl-2 text-right">Mediana</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {(admissionView === 'nfz' ? detail.byAdmissionNfz : detail.byAdmissionDetailed).map((r) => (
-                        <tr key={r.label} className="hover:bg-[var(--table-row-hover)]">
-                          <td className="py-2 pr-2 font-medium">{r.label}</td>
-                          <td className="py-2 px-2 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                          <td className="py-2 px-2 text-right font-mono text-cyan-300">{formatPercent(r.percentage)}</td>
-                          <td className="py-2 pl-2 text-right font-mono">{r.medianStayDays} dni</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </GlassCard>
+                <SortableBreakdownTable
+                  rows={admissionView === 'nfz' ? detail.byAdmissionNfz : detail.byAdmissionDetailed}
+                  firstColLabel="Tryb przyjęcia"
+                />
+              </GlassCard>
 
-            {/* Discharge Mode */}
-            <GlassCard className="p-5">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="font-display text-base font-bold">Tryb wypisu pacjenta</h3>
-                <button
-                  type="button"
-                  onClick={() => setBreakdownModal('branch')}
-                  className="text-xs font-semibold text-cyan-400 hover:underline"
-                >
-                  Podział wg OW NFZ →
-                </button>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                      <th className="py-2 pr-2">Tryb wypisu</th>
-                      <th className="py-2 px-2 text-right">Hospitalizacje</th>
-                      <th className="py-2 px-2 text-right">Udział (%)</th>
-                      <th className="py-2 pl-2 text-right">Mediana</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/5">
-                    {detail.byDischarge.map((r) => (
-                      <tr key={r.label} className="hover:bg-[var(--table-row-hover)]">
-                        <td className="py-2.5 pr-2 font-medium">
-                          {r.label.toLowerCase().includes('zgon') ? (
-                            <span className="text-rose-300">{r.label}</span>
-                          ) : (
-                            r.label
-                          )}
-                        </td>
-                        <td className="py-2.5 px-2 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                        <td className="py-2.5 px-2 text-right font-mono text-cyan-300">{formatPercent(r.percentage)}</td>
-                        <td className="py-2.5 pl-2 text-right font-mono">{r.medianStayDays} dni</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </GlassCard>
-          </div>
-        </motion.div>
+              <GlassCard className="p-6">
+                <h3 className="mb-4 font-display text-base font-semibold">Tryb wypisu pacjenta</h3>
+                <SortableBreakdownTable rows={detail.byDischarge} firstColLabel="Tryb wypisu" />
+              </GlassCard>
+            </div>
+          )}
+        </div>
       )}
 
       {/* ================================================================
-          DETAIL TAB 2: DANE ROZLICZENIOWE
+          TAB 2: DANE ROZLICZENIOWE
       ================================================================ */}
       {!loading && detail && activeTab === 'billing' && (
-        <motion.div key="tab-billing" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <GlassCard className="p-4">
-              <div className="text-xs text-[var(--text-muted)]">Średnia wartość grupy</div>
-              <div className="mt-1.5 font-display text-2xl font-bold text-cyan-300">{formatCurrency(detail.general.avgGroupValue, 0)}</div>
-            </GlassCard>
-            <GlassCard className="p-4">
-              <div className="text-xs text-[var(--text-muted)]">Średnia wartość hospitalizacji</div>
-              <div className="mt-1.5 font-display text-2xl font-bold text-emerald-300">{formatCurrency(detail.general.avgHospitalizationValue, 0)}</div>
-            </GlassCard>
-            <GlassCard className="p-4">
-              <div className="text-xs text-[var(--text-muted)]">Śr. liczba jednostek grupy</div>
-              <div className="mt-1.5 font-display text-2xl font-bold text-violet-300">{formatNumber(detail.general.avgGroupUnits)} pkt</div>
-            </GlassCard>
-            <GlassCard className="p-4">
-              <div className="text-xs text-[var(--text-muted)]">Śr. liczba jednostek hospitalizacji</div>
-              <div className="mt-1.5 font-display text-2xl font-bold text-amber-300">{formatNumber(detail.general.avgHospitalizationUnits)} pkt</div>
-            </GlassCard>
-          </div>
-
-          <GlassCard className="p-5">
-            <h3 className="mb-3 font-display text-base font-bold">
-              Liczba hospitalizacji i czas pobytu ze względu na zakres świadczeń
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                    <th className="py-2.5 pr-3">Zakres świadczeń</th>
-                    <th className="py-2.5 px-3 text-right">Liczba hospitalizacji</th>
-                    <th className="py-2.5 px-3 text-right">Udział (%)</th>
-                    <th className="py-2.5 pl-3 text-right">Mediana czasu pobytu (dni)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {detail.byServiceScope.map((r) => (
-                    <tr key={r.label} className="hover:bg-[var(--table-row-hover)]">
-                      <td className="py-2.5 pr-3 font-medium">{r.label}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-cyan-300">{formatPercent(r.percentage)}</td>
-                      <td className="py-2.5 pl-3 text-right font-mono">{r.medianStayDays} dni</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        <div className="space-y-6">
+          <GlassCard className="p-6">
+            <h3 className="mb-4 font-display text-base font-semibold">Zakres świadczeń</h3>
+            <SortableBreakdownTable rows={detail.byServiceScope} firstColLabel="Zakres świadczeń" />
           </GlassCard>
 
-          <GlassCard className="p-5">
-            <h3 className="mb-3 font-display text-base font-bold">
-              Kategorie produktów sumowanych do JGP — kategoryzacja NFZ
-            </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                    <th className="py-2.5 pr-3">Kategoria produktów</th>
-                    <th className="py-2.5 px-3 text-right">Liczba hospitalizacji</th>
-                    <th className="py-2.5 px-3 text-right">Udział (%) w hosp.</th>
-                    <th className="py-2.5 px-3 text-right">Wartość [zł]</th>
-                    <th className="py-2.5 pl-3 text-right">Udział (%) w wartości</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {detail.byProductCategory.map((r) => (
-                    <tr key={r.label} className="hover:bg-[var(--table-row-hover)]">
-                      <td className="py-2.5 pr-3 font-medium">{r.label}</td>
-                      <td className="py-2.5 px-3 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-cyan-300">{formatPercent(r.percentage)}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-emerald-300">{formatCurrency(r.value ?? 0)}</td>
-                      <td className="py-2.5 pl-3 text-right font-mono">{formatPercent(r.valuePercentage ?? 0)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+          <GlassCard className="p-6">
+            <h3 className="mb-4 font-display text-base font-semibold">Kategorie produktów dosumowywanych</h3>
+            <SortableBreakdownTable rows={detail.byProductCategory} firstColLabel="Kategoria produktów" showValue defaultSortKey="value" />
           </GlassCard>
-        </motion.div>
+        </div>
       )}
 
       {/* ================================================================
-          DETAIL TAB 3: DANE MEDYCZNE (ICD-9 & ICD-10)
+          TAB 3: DANE MEDYCZNE (FOCUSED SINGLE-TABLE SWITCHER)
       ================================================================ */}
       {!loading && detail && activeTab === 'medical' && (
-        <motion.div key="tab-medical" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-          <div className="flex items-center gap-3">
-            <div className="relative w-full max-w-md">
-              <Filter className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cyan-400" />
+        <GlassCard className="space-y-5 p-6">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'icd9dir', label: `ICD-9 kierunkowe (${detail.icd9Directional.length})` },
+                  { id: 'icd9all', label: `Wszystkie ICD-9 (${detail.icd9All.length})` },
+                  { id: 'icd10', label: `Rozpoznania ICD-10 (${detail.icd10Diseases.length})` },
+                ] as { id: MedicalLens; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setMedicalLens(m.id)}
+                  className={`rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+                    medicalLens === m.id
+                      ? 'bg-blue-600 text-white'
+                      : 'border border-white/10 bg-white/5 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Filter className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 value={icdFilter}
                 onChange={(e) => setIcdFilter(e.target.value)}
-                placeholder="Filtruj procedury ICD-9 i rozpoznania ICD-10..."
+                placeholder="Filtruj po kodzie lub nazwie..."
                 className="glass-input w-full rounded-xl py-2 pl-9 pr-3 text-xs"
               />
             </div>
           </div>
 
-          {[
-            { title: 'Procedury ICD-9 — Kody listy kierunkowej', codeHeader: 'ICD-9', rows: detail.icd9Directional },
-            { title: 'Procedury ICD-9 (wszystkie raportowane)', codeHeader: 'ICD-9', rows: detail.icd9All },
-            { title: 'Rozpoznania ICD-10 (rozpoznania zasadnicze)', codeHeader: 'ICD-10', rows: detail.icd10Diseases },
-          ].map((sec) => {
-            const q = icdFilter.trim().toLowerCase();
-            const rows = sec.rows.filter((r) => !q || r.code.toLowerCase().includes(q) || r.name.toLowerCase().includes(q));
-            return (
-              <GlassCard key={sec.title} className="p-5">
-                <h3 className="mb-3 font-display text-base font-bold">{sec.title}</h3>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                        <th className="py-2 pr-3">{sec.codeHeader}</th>
-                        <th className="py-2 px-3">Nazwa</th>
-                        <th className="py-2 px-3 text-right">Hospitalizacje</th>
-                        <th className="py-2 px-3 text-right">Udział (%)</th>
-                        <th className="py-2 pl-3 text-right">Mediana pobytu</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5">
-                      {rows.map((r) => (
-                        <tr key={`${sec.title}-${r.code}`} className="hover:bg-[var(--table-row-hover)]">
-                          <td className="py-2.5 pr-3 font-mono font-bold text-cyan-300">{r.code}</td>
-                          <td className="py-2.5 px-3 font-medium">{r.name}</td>
-                          <td className="py-2.5 px-3 text-right font-mono">{formatNumber(r.hospitalizations)}</td>
-                          <td className="py-2.5 px-3 text-right font-mono text-emerald-300">{formatPercent(r.percentage)}</td>
-                          <td className="py-2.5 pl-3 text-right font-mono">{r.medianStayDays} dni</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </GlassCard>
-            );
-          })}
-        </motion.div>
+          <SortableIcdTable rows={activeMedicalRows} codeHeader={medicalLens === 'icd10' ? 'Kod ICD-10' : 'Kod ICD-9'} />
+        </GlassCard>
       )}
 
       {/* ================================================================
-          DETAIL TAB 4: ANALIZA PRZEKROJOWA (MULTI-YEAR CHART BUILDER)
+          TAB 4: ANALIZA PRZEKROJOWA (CHRONOLOGICAL CHART + SORTABLE TABLE)
       ================================================================ */}
       {!loading && detail && activeTab === 'cross' && (
-        <motion.div key="tab-cross" initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
-          <GlassCard strong className="p-5">
-            <h3 className="mb-4 flex items-center gap-2 font-display text-base font-bold">
-              <Activity className="h-4 w-4 text-cyan-400" /> Kreator wieloletniej analizy przekrojowej ({detail.availableYears[0]}–{detail.availableYears[detail.availableYears.length - 1]})
-            </h3>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-6">
+          <GlassCard className="p-6">
+            <div className="mb-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-muted)]">Dane do wykresu</label>
+                <label className="mb-1 block text-xs text-[var(--text-muted)]">Wskaźnik główny</label>
                 <select
                   value={crossMetric}
                   onChange={(e) => setCrossMetric(e.target.value as CrossMetricKey)}
@@ -854,15 +858,15 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                     </option>
                   ))}
                 </select>
-                <div className="mt-1.5 flex gap-1.5">
+                <div className="mt-1.5 flex gap-1">
                   {(['line', 'bar'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
                       onClick={() => setCrossMainType(t)}
-                      className={`flex-1 rounded-lg py-1 text-[11px] font-semibold ${crossMainType === t ? 'bg-cyan-500/25 text-cyan-200 ring-1 ring-cyan-400/50' : 'bg-white/5 text-[var(--text-muted)]'}`}
+                      className={`flex-1 rounded-lg py-1 text-[11px] font-medium ${crossMainType === t ? 'bg-blue-500/20 text-blue-300' : 'bg-white/5 text-[var(--text-muted)]'}`}
                     >
-                      {t === 'line' ? 'Liniowy' : 'Słupkowy'}
+                      {t === 'line' ? 'Linia' : 'Słupki'}
                     </button>
                   ))}
                 </div>
@@ -878,22 +882,22 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                   <option value="gender">płci pacjenta</option>
                   <option value="age">kategorii wiekowej</option>
                 </select>
-                <div className="mt-1.5 flex gap-1.5">
+                <div className="mt-1.5 flex gap-1">
                   {(['bar', 'line'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
                       onClick={() => setCrossSplitType(t)}
-                      className={`flex-1 rounded-lg py-1 text-[11px] font-semibold ${crossSplitType === t ? 'bg-violet-500/25 text-violet-200 ring-1 ring-violet-400/50' : 'bg-white/5 text-[var(--text-muted)]'}`}
+                      className={`flex-1 rounded-lg py-1 text-[11px] font-medium ${crossSplitType === t ? 'bg-blue-500/20 text-blue-300' : 'bg-white/5 text-[var(--text-muted)]'}`}
                     >
-                      {t === 'bar' ? 'Słupkowy' : 'Liniowy'}
+                      {t === 'bar' ? 'Słupki' : 'Linia'}
                     </button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs text-[var(--text-muted)]">Oddział Wojewódzki NFZ</label>
+                <label className="mb-1 block text-xs text-[var(--text-muted)]">Województwo</label>
                 <select
                   value={crossBranch}
                   onChange={(e) => setCrossBranch(e.target.value)}
@@ -923,40 +927,40 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               </div>
             </div>
 
-            <div className="mt-6 h-80 w-full">
+            <div className="h-80 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={crossData}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
-                  <XAxis dataKey="year" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                  <YAxis yAxisId="left" tick={{ fill: '#94a3b8', fontSize: 11 }} />
-                  <YAxis yAxisId="right" orientation="right" tick={{ fill: '#38bdf8', fontSize: 11 }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.1)" />
+                  <XAxis dataKey="year" tick={{ fill: '#8b99b0', fontSize: 11 }} />
+                  <YAxis yAxisId="left" tick={{ fill: '#8b99b0', fontSize: 11 }} />
+                  <YAxis yAxisId="right" orientation="right" tick={{ fill: '#f59e0b', fontSize: 11 }} />
                   <Tooltip content={<GlassTooltip />} />
                   <Legend wrapperStyle={{ fontSize: 11 }} />
 
                   {crossSplitBy === 'gender' ? (
                     crossSplitType === 'bar' ? (
                       <>
-                        <Bar yAxisId="left" dataKey="Kobieta" stackId="a" fill="#a78bfa" radius={[0, 0, 0, 0]} />
-                        <Bar yAxisId="left" dataKey="Mężczyzna" stackId="a" fill="#38bdf8" radius={[6, 6, 0, 0]} />
+                        <Bar yAxisId="left" dataKey="Kobieta" stackId="a" fill="#60a5fa" />
+                        <Bar yAxisId="left" dataKey="Mężczyzna" stackId="a" fill="#2563eb" radius={[5, 5, 0, 0]} />
                       </>
                     ) : (
                       <>
-                        <Line yAxisId="left" type="monotone" dataKey="Kobieta" stroke="#a78bfa" strokeWidth={2} />
-                        <Line yAxisId="left" type="monotone" dataKey="Mężczyzna" stroke="#38bdf8" strokeWidth={2} />
+                        <Line yAxisId="left" type="monotone" dataKey="Kobieta" stroke="#60a5fa" strokeWidth={2} />
+                        <Line yAxisId="left" type="monotone" dataKey="Mężczyzna" stroke="#2563eb" strokeWidth={2} />
                       </>
                     )
                   ) : crossSplitType === 'bar' ? (
                     <>
-                      <Bar yAxisId="left" dataKey="poniżej 40" stackId="b" fill="#34d399" />
+                      <Bar yAxisId="left" dataKey="poniżej 40" stackId="b" fill="#14b8a6" />
                       <Bar yAxisId="left" dataKey="41 - 60" stackId="b" fill="#38bdf8" />
-                      <Bar yAxisId="left" dataKey="61 - 80" stackId="b" fill="#818cf8" />
-                      <Bar yAxisId="left" dataKey="81 i więcej" stackId="b" fill="#fb7185" radius={[6, 6, 0, 0]} />
+                      <Bar yAxisId="left" dataKey="61 - 80" stackId="b" fill="#3b82f6" />
+                      <Bar yAxisId="left" dataKey="81 i więcej" stackId="b" fill="#6366f1" radius={[5, 5, 0, 0]} />
                     </>
                   ) : (
                     <>
                       <Line yAxisId="left" type="monotone" dataKey="41 - 60" stroke="#38bdf8" strokeWidth={2} />
-                      <Line yAxisId="left" type="monotone" dataKey="61 - 80" stroke="#818cf8" strokeWidth={2} />
-                      <Line yAxisId="left" type="monotone" dataKey="81 i więcej" stroke="#fb7185" strokeWidth={2} />
+                      <Line yAxisId="left" type="monotone" dataKey="61 - 80" stroke="#3b82f6" strokeWidth={2} />
+                      <Line yAxisId="left" type="monotone" dataKey="81 i więcej" stroke="#6366f1" strokeWidth={2} />
                     </>
                   )}
 
@@ -967,8 +971,8 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                       dataKey="mainVal"
                       name={CROSS_METRICS.find((m) => m.key === crossMetric)?.label}
                       stroke="#f59e0b"
-                      strokeWidth={3}
-                      dot={{ r: 4, fill: '#f59e0b' }}
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5 }}
                     />
                   ) : (
                     <Bar
@@ -977,7 +981,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                       name={CROSS_METRICS.find((m) => m.key === crossMetric)?.label}
                       fill="#f59e0b"
                       fillOpacity={0.7}
-                      radius={[6, 6, 0, 0]}
+                      radius={[5, 5, 0, 0]}
                     />
                   )}
                 </ComposedChart>
@@ -985,43 +989,37 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
             </div>
           </GlassCard>
 
-          <GlassCard className="p-5">
-            <h3 className="mb-3 font-display text-base font-bold">Zestawienie wieloletnie</h3>
+          <GlassCard className="p-6">
+            <h3 className="mb-3 font-display text-base font-semibold">Zestawienie wieloletnie</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                    <th className="py-2 pr-3">Rok</th>
-                    <th className="py-2 px-3 text-right">Hospitalizacje</th>
-                    <th className="py-2 px-3 text-right">Pacjenci</th>
-                    <th className="py-2 px-3 text-right">Mediana pobytu</th>
-                    <th className="py-2 px-3 text-right">Śr. wartość grupy</th>
-                    <th className="py-2 pl-3 text-right">Kobiety / Mężczyźni</th>
+                  <tr className="border-b border-white/10">
+                    <SortTh label="Rok" active={crossTableSort.sort.key === 'yearNum'} direction={crossTableSort.sort.direction} onClick={() => crossTableSort.toggleSort('yearNum')} className="pr-3" />
+                    <SortTh label="Hospitalizacje" active={crossTableSort.sort.key === 'rawHosp'} direction={crossTableSort.sort.direction} onClick={() => crossTableSort.toggleSort('rawHosp')} align="right" className="px-2" />
+                    <SortTh label="Pacjenci" active={crossTableSort.sort.key === 'rawPatients'} direction={crossTableSort.sort.direction} onClick={() => crossTableSort.toggleSort('rawPatients')} align="right" className="px-2" />
+                    <SortTh label="Mediana pobytu" active={crossTableSort.sort.key === 'medianStayDays'} direction={crossTableSort.sort.direction} onClick={() => crossTableSort.toggleSort('medianStayDays')} align="right" className="px-2" />
+                    <SortTh label="Śr. wartość grupy" active={crossTableSort.sort.key === 'avgGroupValue'} direction={crossTableSort.sort.direction} onClick={() => crossTableSort.toggleSort('avgGroupValue')} align="right" className="pl-2" />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5 font-mono">
-                  {[...detail.crossSectional].reverse().map((y) => (
+                  {crossTableSort.sorted.map((y) => (
                     <tr key={y.year} className="hover:bg-[var(--table-row-hover)]">
-                      <td className="py-2 pr-3 font-bold text-cyan-300">{y.year}</td>
-                      <td className="py-2 px-3 text-right">{formatNumber(y.numberOfHospitalizations)}</td>
-                      <td className="py-2 px-3 text-right">{formatNumber(y.numberOfPatients)}</td>
-                      <td className="py-2 px-3 text-right">{y.medianStayDays} dni</td>
-                      <td className="py-2 px-3 text-right text-emerald-300">{formatCurrency(y.avgGroupValue, 0)}</td>
-                      <td className="py-2 pl-3 text-right text-[var(--text-secondary)]">
-                        {formatNumber(y.byGender.kobieta)} / {formatNumber(y.byGender.mezczyzna)}
-                      </td>
+                      <td className="py-2.5 pr-3 font-semibold text-blue-400">{y.year}</td>
+                      <td className="py-2.5 px-2 text-right">{formatNumber(y.rawHosp)}</td>
+                      <td className="py-2.5 px-2 text-right">{formatNumber(y.rawPatients)}</td>
+                      <td className="py-2.5 px-2 text-right text-[var(--text-secondary)]">{y.medianStayDays} dni</td>
+                      <td className="py-2.5 pl-2 text-right">{formatCurrency(y.avgGroupValue, 0)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           </GlassCard>
-        </motion.div>
+        </div>
       )}
 
-      {/* ================================================================
-          DICTIONARY MODAL (SŁOWNIK SEKCJI / NAZW ŚWIADCZEŃ)
-      ================================================================ */}
+      {/* Dictionary Modal */}
       {createPortal(
         <AnimatePresence>
           {dictModal && (
@@ -1030,24 +1028,22 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setDictModal(null)}
-              className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-md"
+              className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
             >
               <motion.div
-                initial={{ scale: 0.94, y: 18, opacity: 0 }}
+                initial={{ scale: 0.96, y: 12, opacity: 0 }}
                 animate={{ scale: 1, y: 0, opacity: 1 }}
-                exit={{ scale: 0.96, y: 10, opacity: 0 }}
+                exit={{ scale: 0.97, y: 8, opacity: 0 }}
                 onClick={(e) => e.stopPropagation()}
-                className="glass-panel-strong w-full max-w-2xl rounded-3xl p-6"
+                className="glass-panel-strong w-full max-w-2xl rounded-2xl p-6"
               >
                 <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <h3 className="font-display text-lg font-bold">
-                      {dictModal === 'section'
-                        ? 'Słownik sekcji jednorodnych grup pacjentów (JGP)'
-                        : `Słownik nazw — ${catalogMeta.shortName}`}
+                    <h3 className="font-display text-base font-semibold">
+                      {dictModal === 'section' ? 'Słownik sekcji JGP' : `Słownik — ${catalogMeta.shortName}`}
                     </h3>
                     {dictModal === 'benefit' && (
-                      <p className="text-xs text-[var(--text-muted)]">(*) – oznaczenie grup o charakterze zabiegowym</p>
+                      <p className="text-xs text-[var(--text-muted)]">(*) oznacza grupy o charakterze zabiegowym</p>
                     )}
                   </div>
                   <button type="button" onClick={() => setDictModal(null)} className="rounded-lg p-1.5 hover:bg-white/10">
@@ -1056,17 +1052,17 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                 </div>
 
                 <div className="relative mb-4">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cyan-400" />
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
                   <input
                     autoFocus
                     value={dictFilter}
                     onChange={(e) => setDictFilter(e.target.value)}
-                    placeholder="Wpisz szukaną frazę lub kod NFZ..."
+                    placeholder="Wpisz frazę lub kod..."
                     className="glass-input w-full rounded-xl py-2.5 pl-9 pr-3 text-xs"
                   />
                 </div>
 
-                <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
+                <div className="max-h-80 space-y-1 overflow-y-auto pr-1">
                   {dictModal === 'section'
                     ? sections
                         .filter((s) => s.toLowerCase().includes(dictFilter.toLowerCase()))
@@ -1078,27 +1074,28 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                               setSelectedSection(s);
                               setDictModal(null);
                             }}
-                            className="flex w-full items-center justify-between rounded-xl border border-white/5 bg-white/5 px-3.5 py-2.5 text-left text-xs transition hover:border-cyan-400/50 hover:bg-cyan-500/10"
+                            className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-xs transition hover:bg-white/5"
                           >
                             <span className="font-medium">{s}</span>
-                            <Stethoscope className="h-3.5 w-3.5 text-cyan-400" />
                           </button>
                         ))
-                    : suggestions.map((b) => (
-                        <button
-                          key={b.code}
-                          type="button"
-                          onClick={() => {
-                            setSelectedBenefit(b);
-                            setSearchInput(b.name);
-                            setDictModal(null);
-                          }}
-                          className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/5 bg-white/5 px-3.5 py-2.5 text-left text-xs transition hover:border-cyan-400/50 hover:bg-cyan-500/10"
-                        >
-                          <span className="font-medium">{b.name}</span>
-                          <span className="shrink-0 font-mono text-[11px] text-cyan-300">{b.code}</span>
-                        </button>
-                      ))}
+                    : [...suggestions]
+                        .sort((a, b) => a.name.localeCompare(b.name, 'pl'))
+                        .map((b) => (
+                          <button
+                            key={b.code}
+                            type="button"
+                            onClick={() => {
+                              setSelectedBenefit(b);
+                              setSearchInput(b.name);
+                              setDictModal(null);
+                            }}
+                            className="flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left text-xs transition hover:bg-white/5"
+                          >
+                            <span className="font-medium">{b.name}</span>
+                            <span className="shrink-0 font-mono text-[11px] text-[var(--text-muted)]">{b.code}</span>
+                          </button>
+                        ))}
                 </div>
               </motion.div>
             </motion.div>
@@ -1107,9 +1104,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
         document.body,
       )}
 
-      {/* ================================================================
-          BREAKDOWN DRAWER (16 OW NFZ / RODZAJE SZPITALI)
-      ================================================================ */}
+      {/* Breakdown Slide-Over Drawer (16 OW / Hospital Types) */}
       {createPortal(
         <AnimatePresence>
           {breakdownModal && detail && (
@@ -1118,7 +1113,7 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               onClick={() => setBreakdownModal(null)}
-              className="fixed inset-0 z-[120] flex justify-end bg-slate-950/75 backdrop-blur-md"
+              className="fixed inset-0 z-[120] flex justify-end bg-slate-950/70 backdrop-blur-sm"
             >
               <motion.div
                 initial={{ x: '100%' }}
@@ -1130,16 +1125,10 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
               >
                 <div className="mb-5 flex items-center justify-between border-b border-white/10 pb-4">
                   <div className="flex items-center gap-2.5">
-                    {breakdownModal === 'branch' ? (
-                      <MapPin className="h-5 w-5 text-cyan-400" />
-                    ) : (
-                      <Building2 className="h-5 w-5 text-indigo-400" />
-                    )}
+                    {breakdownModal === 'branch' ? <MapPin className="h-4 w-4 text-blue-400" /> : <Building2 className="h-4 w-4 text-blue-400" />}
                     <div>
-                      <h3 className="font-display text-lg font-bold">
-                        {breakdownModal === 'branch'
-                          ? 'Podział wg Oddziałów Wojewódzkich NFZ (16 OW)'
-                          : 'Podział wg rodzajów szpitali'}
+                      <h3 className="font-display text-base font-semibold">
+                        {breakdownModal === 'branch' ? 'Podział wg oddziałów wojewódzkich (16)' : 'Podział wg rodzajów szpitali'}
                       </h3>
                       <p className="text-xs text-[var(--text-muted)]">
                         {detail.name} · Rok {detail.selectedYear}
@@ -1152,56 +1141,59 @@ export const BenefitsPage: React.FC<BenefitsPageProps> = ({ catalog, onChangeCat
                 </div>
 
                 {breakdownModal === 'branch' ? (
-                  <div className="space-y-5">
-                    <div className="h-64 w-full rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+                  <div className="space-y-6">
+                    <div className="h-56 w-full">
                       <ResponsiveContainer width="100%" height="100%">
-                        <BarChart data={detail.byBranch.slice(0, 10)} layout="vertical" margin={{ left: 20 }}>
-                          <XAxis type="number" tick={{ fill: '#94a3b8', fontSize: 10 }} />
-                          <YAxis type="category" dataKey="branchCode" tick={{ fill: '#38bdf8', fontSize: 11 }} width={34} />
+                        <BarChart data={[...detail.byBranch].sort((a, b) => b.hospitalizations - a.hospitalizations).slice(0, 10)} layout="vertical" margin={{ left: 10 }}>
+                          <XAxis type="number" tick={{ fill: '#8b99b0', fontSize: 10 }} />
+                          <YAxis type="category" dataKey="branchCode" tick={{ fill: '#60a5fa', fontSize: 11 }} width={30} />
                           <Tooltip content={<GlassTooltip />} />
-                          <Bar dataKey="hospitalizations" name="Liczba hospitalizacji" fill="#38bdf8" radius={[0, 6, 6, 0]} />
+                          <Bar dataKey="hospitalizations" name="Hospitalizacje" fill="#3b82f6" radius={[0, 5, 5, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
+
                     <table className="w-full text-left text-xs">
                       <thead>
-                        <tr className="border-b border-white/10 text-[var(--text-muted)]">
-                          <th className="py-2">Oddział Wojewódzki</th>
-                          <th className="py-2 text-right">Hosp.</th>
-                          <th className="py-2 text-right">Udział</th>
-                          <th className="py-2 text-right">Mediana</th>
+                        <tr className="border-b border-white/10">
+                          <SortTh label="Oddział wojewódzki" active={branchSort.sort.key === 'branchName'} direction={branchSort.sort.direction} onClick={() => branchSort.toggleSort('branchName')} />
+                          <SortTh label="Hospitalizacje" active={branchSort.sort.key === 'hospitalizations'} direction={branchSort.sort.direction} onClick={() => branchSort.toggleSort('hospitalizations')} align="right" />
+                          <SortTh label="Udział" active={branchSort.sort.key === 'percentage'} direction={branchSort.sort.direction} onClick={() => branchSort.toggleSort('percentage')} align="right" />
+                          <SortTh label="Mediana" active={branchSort.sort.key === 'medianStayDays'} direction={branchSort.sort.direction} onClick={() => branchSort.toggleSort('medianStayDays')} align="right" />
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5">
-                        {detail.byBranch.map((b) => (
+                        {branchSort.sorted.map((b) => (
                           <tr key={b.branchCode} className="hover:bg-[var(--table-row-hover)]">
                             <td className="py-2 font-medium">{b.branchName}</td>
                             <td className="py-2 text-right font-mono">{formatNumber(b.hospitalizations)}</td>
-                            <td className="py-2 text-right font-mono text-cyan-300">{formatPercent(b.percentage)}</td>
-                            <td className="py-2 text-right font-mono">{b.medianStayDays} dni</td>
+                            <td className="py-2 text-right font-mono text-[var(--text-secondary)]">{formatPercent(b.percentage)}</td>
+                            <td className="py-2 text-right font-mono text-[var(--text-secondary)]">{b.medianStayDays} dni</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    {detail.byHospitalType.map((h) => (
-                      <div key={h.typeName} className="rounded-2xl border border-white/10 bg-white/5 p-4">
-                        <div className="flex items-center justify-between">
-                          <span className="text-sm font-bold capitalize">{h.typeName}</span>
-                          <span className="font-mono text-sm font-bold text-cyan-300">{formatPercent(h.percentage)}</span>
+                  <div className="space-y-3.5">
+                    {[...detail.byHospitalType]
+                      .sort((a, b) => b.hospitalizations - a.hospitalizations)
+                      .map((h) => (
+                        <div key={h.typeName} className="rounded-xl border border-white/10 bg-white/5 p-4">
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="font-medium capitalize">{h.typeName}</span>
+                            <span className="font-mono font-semibold text-blue-400">{formatPercent(h.percentage)}</span>
+                          </div>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
+                            <div className="h-full rounded-full bg-blue-500" style={{ width: `${h.percentage}%` }} />
+                          </div>
+                          <div className="mt-2.5 flex justify-between text-xs text-[var(--text-secondary)]">
+                            <span>Hospitalizacje: <strong className="font-mono text-[var(--text-primary)]">{formatNumber(h.hospitalizations)}</strong></span>
+                            <span>Mediana: <strong className="font-mono">{h.medianStayDays} dni</strong></span>
+                            <span>Śr. wartość: <strong className="font-mono">{formatCurrency(h.avgValue, 0)}</strong></span>
+                          </div>
                         </div>
-                        <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
-                          <div className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-cyan-400" style={{ width: `${h.percentage}%` }} />
-                        </div>
-                        <div className="mt-2 flex justify-between text-xs text-[var(--text-secondary)]">
-                          <span>Hospitalizacje: <strong className="font-mono text-[var(--text-primary)]">{formatNumber(h.hospitalizations)}</strong></span>
-                          <span>Mediana: <strong className="font-mono">{h.medianStayDays} dni</strong></span>
-                          <span>Śr. wartość: <strong className="font-mono text-emerald-300">{formatCurrency(h.avgValue, 0)}</strong></span>
-                        </div>
-                      </div>
-                    ))}
+                      ))}
                   </div>
                 )}
               </motion.div>

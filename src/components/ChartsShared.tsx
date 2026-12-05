@@ -4,15 +4,16 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import type { DemographicCostRow } from '../types/nfz';
 import { formatCompactCurrency, formatCurrency, formatNumber } from '../utils/formatters';
 
+// Cohesive editorial data-viz palette (calm sapphire, sky, slate-teal, warm amber, muted coral)
 export const CHART_COLORS = [
+  '#3b82f6',
   '#38bdf8',
-  '#818cf8',
-  '#34d399',
+  '#14b8a6',
   '#f59e0b',
-  '#fb7185',
-  '#c084fc',
-  '#22d3ee',
-  '#f97316',
+  '#6366f1',
+  '#f43f5e',
+  '#64748b',
+  '#0ea5e9',
 ];
 
 export const GlassTooltip: React.FC<{
@@ -23,8 +24,8 @@ export const GlassTooltip: React.FC<{
 }> = ({ active, payload, label, currencyKeys = [] }) => {
   if (!active || !payload || payload.length === 0) return null;
   return (
-    <div className="glass-panel-strong rounded-xl px-3.5 py-2.5 text-xs shadow-2xl">
-      {label && <div className="mb-1.5 font-semibold text-cyan-300">{label}</div>}
+    <div className="glass-panel-strong rounded-xl px-3.5 py-2.5 text-xs shadow-xl">
+      {label && <div className="mb-1.5 font-semibold text-[var(--text-primary)]">{label}</div>}
       <div className="space-y-1">
         {payload.map((entry, idx) => {
           const isCurr =
@@ -36,10 +37,10 @@ export const GlassTooltip: React.FC<{
           return (
             <div key={idx} className="flex items-center justify-between gap-4">
               <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: entry.color || '#38bdf8' }} />
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: entry.color || '#3b82f6' }} />
                 {entry.name}
               </span>
-              <span className="font-mono font-semibold text-[var(--text-primary)]">
+              <span className="font-mono font-medium text-[var(--text-primary)]">
                 {isCurr ? formatCurrency(Number(entry.value)) : formatNumber(Number(entry.value))}
               </span>
             </div>
@@ -58,12 +59,12 @@ export const NestedSemiDonutChart: React.FC<{
   const totalPatients = rows.reduce((a, b) => a + b.patients, 0);
 
   return (
-    <div className="glass-panel rounded-2xl p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="glass-panel rounded-2xl p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold">{title}</h4>
         <span className="text-[11px] text-[var(--text-muted)]">Zewn.: Refundacja · Wewn.: Pacjenci</span>
       </div>
-      <div className="h-56 w-full">
+      <div className="h-52 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
@@ -71,7 +72,7 @@ export const NestedSemiDonutChart: React.FC<{
               dataKey="refund"
               nameKey="label"
               cx="50%"
-              cy="82%"
+              cy="84%"
               startAngle={180}
               endAngle={0}
               innerRadius="56%"
@@ -88,16 +89,16 @@ export const NestedSemiDonutChart: React.FC<{
               dataKey="patients"
               nameKey="label"
               cx="50%"
-              cy="82%"
+              cy="84%"
               startAngle={180}
               endAngle={0}
               innerRadius="28%"
-              outerRadius="50%"
+              outerRadius="49%"
               paddingAngle={2}
               stroke="none"
             >
               {rows.map((_, idx) => (
-                <Cell key={`inner-${idx}`} fill={CHART_COLORS[idx % CHART_COLORS.length]} fillOpacity={0.68} />
+                <Cell key={`inner-${idx}`} fill={CHART_COLORS[idx % CHART_COLORS.length]} fillOpacity={0.62} />
               ))}
             </Pie>
             <Tooltip
@@ -106,9 +107,13 @@ export const NestedSemiDonutChart: React.FC<{
                 const d = payload[0].payload as DemographicCostRow;
                 return (
                   <div className="glass-panel-strong rounded-xl px-3 py-2 text-xs">
-                    <div className="font-semibold text-cyan-300">{d.label}</div>
-                    <div className="mt-1">Refundacja: <strong className="font-mono">{formatCurrency(d.refund)}</strong></div>
-                    <div>Pacjenci: <strong className="font-mono">{formatNumber(d.patients)}</strong></div>
+                    <div className="font-semibold text-[var(--text-primary)]">{d.label}</div>
+                    <div className="mt-1 text-[var(--text-secondary)]">
+                      Refundacja: <strong className="font-mono text-[var(--text-primary)]">{formatCurrency(d.refund)}</strong>
+                    </div>
+                    <div className="text-[var(--text-secondary)]">
+                      Pacjenci: <strong className="font-mono text-[var(--text-primary)]">{formatNumber(d.patients)}</strong>
+                    </div>
                   </div>
                 );
               }}
@@ -116,12 +121,12 @@ export const NestedSemiDonutChart: React.FC<{
           </PieChart>
         </ResponsiveContainer>
       </div>
-      <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+      <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
         {rows.map((r, i) => (
           <div key={r.label} className="flex items-center justify-between rounded-lg bg-white/5 px-2.5 py-1.5">
             <span className="flex items-center gap-1.5 truncate">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }} />
-              <span className="truncate">{r.label}</span>
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: CHART_COLORS[i % CHART_COLORS.length] }} />
+              <span className="truncate capitalize">{r.label}</span>
             </span>
             <span className="font-mono text-[11px] text-[var(--text-secondary)]">
               {totalRefund > 0 ? `${((r.refund / totalRefund) * 100).toFixed(1)}%` : '0%'}
@@ -129,8 +134,8 @@ export const NestedSemiDonutChart: React.FC<{
           </div>
         ))}
       </div>
-      <div className="mt-2 flex items-center justify-between border-t border-white/10 pt-2 text-[11px] text-[var(--text-muted)]">
-        <span>Suma refundacji: <strong className="text-[var(--text-primary)]">{formatCompactCurrency(totalRefund)}</strong></span>
+      <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5 text-[11px] text-[var(--text-muted)]">
+        <span>Suma: <strong className="text-[var(--text-primary)]">{formatCompactCurrency(totalRefund)}</strong></span>
         <span>Pacjenci: <strong className="text-[var(--text-primary)]">{formatNumber(totalPatients)}</strong></span>
       </div>
     </div>
@@ -154,29 +159,26 @@ export const DataSourceBadge: React.FC<{
     <button
       type="button"
       onClick={handleCopy}
-      title={`Kliknij, aby skopiować adres publicznego API NFZ:\n${apiUrl}`}
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium backdrop-blur-md transition hover:scale-[1.02] ${
+      title={`Kliknij, aby skopiować adres publicznego API:\n${apiUrl}`}
+      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium transition hover:border-white/25 ${
         source === 'live'
-          ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-          : 'border-amber-400/35 bg-amber-500/15 text-amber-300'
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+          : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
       }`}
     >
       {source === 'live' ? (
         <>
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-          </span>
-          <Wifi className="h-3.5 w-3.5" />
-          <span>API LIVE ({latencyMs} ms)</span>
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <Wifi className="h-3 w-3" />
+          <span>Dane na żywo ({latencyMs} ms)</span>
         </>
       ) : (
         <>
-          <Database className="h-3.5 w-3.5" />
-          <span>Dane buforowane (lokalne)</span>
+          <Database className="h-3 w-3" />
+          <span>Bufor lokalny</span>
         </>
       )}
-      {copied ? <Check className="h-3 w-3 text-emerald-300" /> : <Copy className="h-3 w-3 opacity-70" />}
+      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3 opacity-60" />}
     </button>
   );
 };
